@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: dellivery-ndr-rescue-backend
+    runtime: node
+    rootDir: Backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: LOG_LEVEL
+        value: info
+      - key: CORS_ORIGIN
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: TMS_BASE_URL
+        value: https://d2fx6o52qv8n2b.cloudfront.net
+      - key: TMS_API_KEY
+        sync: false
+      - key: TMS_TIMEOUT_MS
+        value: 10000
+      - key: TMS_MAX_RPM
+        value: 30
+      - key: TMS_MAX_RETRIES
+        value: 3
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: OPERATOR_API_KEY
+        sync: false
+      - key: ENABLE_REMINDER_WORKER
+        value: true
+      - key: ENABLE_MOCK_VOICE_FOLLOWUP
+        value: true
+      - key: ALLOW_VOICE_TEST_MODE
+        value: false
+      - key: ENABLE_EVAL_ENDPOINTS
+        value: false
