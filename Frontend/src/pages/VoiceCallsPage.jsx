@@ -95,7 +95,7 @@ export default function VoiceCallsPage() {
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       if (err?.response?.status === 401) {
-        promptSignIn('Sign in to access voice call logs.');
+        promptSignIn('Sign in to access voice call logs.', err);
       }
       setError(extractApiError(err));
     } finally {

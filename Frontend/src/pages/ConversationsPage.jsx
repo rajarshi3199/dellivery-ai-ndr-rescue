@@ -60,7 +60,7 @@ export default function ConversationsPage() {
       setError('');
     } catch (err) {
       if (seq !== listReqSeqRef.current) return;
-      if (err?.response?.status === 401) promptSignIn('Sign in to access conversations.');
+      if (err?.response?.status === 401) promptSignIn('Sign in to access conversations.', err);
       setError(extractApiError(err));
     } finally {
       if (seq === listReqSeqRef.current) setLoadingList(false);
@@ -82,7 +82,7 @@ export default function ConversationsPage() {
       setSelected(res.data);
     } catch (err) {
       if (seq !== selectedReqSeqRef.current) return;
-      if (err?.response?.status === 401) promptSignIn('Sign in to view conversation details.');
+      if (err?.response?.status === 401) promptSignIn('Sign in to view conversation details.', err);
       setError(extractApiError(err));
     }
   }, [id, promptSignIn]);
@@ -113,7 +113,7 @@ export default function ConversationsPage() {
       setNotice('Human takeover active. AI automatic replies are paused.');
       await Promise.all([loadSelected(), loadList()]);
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Operator sign-in required for takeover.');
+      if (err?.response?.status === 401) promptSignIn('Operator sign-in required for takeover.', err);
       setError(extractApiError(err));
     } finally {
       setBusy(false);
@@ -130,7 +130,7 @@ export default function ConversationsPage() {
       setNotice('Conversation resumed for AI agent.');
       await Promise.all([loadSelected(), loadList()]);
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Operator sign-in required to resume AI.');
+      if (err?.response?.status === 401) promptSignIn('Operator sign-in required to resume AI.', err);
       setError(extractApiError(err));
     } finally {
       setBusy(false);
@@ -149,7 +149,7 @@ export default function ConversationsPage() {
       setNotice('Operator message sent and recorded on shipment timeline.');
       await Promise.all([loadSelected(), loadList()]);
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Operator sign-in required to send replies.');
+      if (err?.response?.status === 401) promptSignIn('Operator sign-in required to send replies.', err);
       setError(extractApiError(err));
     } finally {
       setBusy(false);

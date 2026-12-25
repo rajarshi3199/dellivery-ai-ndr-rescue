@@ -1,8 +1,8 @@
 import axios from 'axios';
 import { resolveApiBaseUrl } from '../utils/apiUrl.js';
+import { applySessionHeaders, readStoredSession } from '../utils/authSession.js';
 
 const baseURL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
-const STORAGE_KEY = 'dellivery_operator_session';
 
 const apiClient = axios.create({
   baseURL,
@@ -13,23 +13,8 @@ const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const session = JSON.parse(raw);
-      if (session.apiKey) {
-        config.headers.Authorization = `Bearer ${session.apiKey}`;
-      }
-      if (session.operatorId) {
-        config.headers['x-operator-id'] = session.operatorId;
-      }
-      if (session.role) {
-        config.headers['x-operator-role'] = session.role;
-      }
-    }
-  } catch {
-    // ignore storage read errors
-  }
+  const session = readStoredSession();
+  config.headers = applySessionHeaders(config.headers || {}, session);
   return config;
 });
 

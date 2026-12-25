@@ -57,7 +57,7 @@ export default function AnalyticsPage() {
       setTrends(tr.data || []);
       setError('');
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Sign in to view analytics.');
+      if (err?.response?.status === 401) promptSignIn('Sign in to view analytics.', err);
       setError(extractApiError(err));
     } finally {
       setLoading(false);

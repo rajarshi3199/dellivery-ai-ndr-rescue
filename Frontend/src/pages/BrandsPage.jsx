@@ -32,7 +32,7 @@ export default function BrandsPage() {
       setBrands(res.data || []);
       setError('');
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Sign in to view brand settings.');
+      if (err?.response?.status === 401) promptSignIn('Sign in to view brand settings.', err);
       setError(extractApiError(err));
     } finally {
       setLoading(false);
@@ -83,7 +83,7 @@ export default function BrandsPage() {
       setForm(EMPTY_FORM);
       await load();
     } catch (err) {
-      if (err?.response?.status === 401) promptSignIn('Sign in as operator/admin to update brands.');
+      if (err?.response?.status === 401) promptSignIn('Sign in as operator/admin to update brands.', err);
       setError(extractApiError(err));
     } finally {
       setSaving(false);

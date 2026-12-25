@@ -41,7 +41,7 @@ export default function ShipmentsPage() {
       setError('');
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
-      if (err?.response?.status === 401) promptSignIn('Sign in to view shipments.');
+      if (err?.response?.status === 401) promptSignIn('Sign in to view shipments.', err);
       setError(extractApiError(err));
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);

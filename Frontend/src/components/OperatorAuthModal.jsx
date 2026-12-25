@@ -3,24 +3,34 @@ import { ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function OperatorAuthModal() {
-  const { session, saveSession, clearApiKey, authModalOpen, setAuthModalOpen, authError } = useAuth();
+  const { session, verifying, saveSession, clearApiKey, authModalOpen, setAuthModalOpen, authError } = useAuth();
   const [operatorId, setOperatorId] = useState(session.operatorId);
   const [role, setRole] = useState(session.role);
   const [apiKey, setApiKey] = useState(session.apiKey);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (authModalOpen) {
       setOperatorId(session.operatorId);
       setRole(session.role);
       setApiKey(session.apiKey);
+      setSubmitting(false);
     }
   }, [authModalOpen, session]);
 
   if (!authModalOpen) return null;
 
-  const handleSubmit = (e) => {
+  const isBusy = submitting || verifying;
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    saveSession({ operatorId, role, apiKey });
+    if (isBusy) return;
+    setSubmitting(true);
+    try {
+      await saveSession({ operatorId, role, apiKey });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -97,19 +107,21 @@ export default function OperatorAuthModal() {
           <div className="flex items-center justify-between pt-2">
             <button
               type="button"
+              disabled={isBusy}
               onClick={() => {
                 clearApiKey();
                 setAuthModalOpen(false);
               }}
-              className="text-xs font-medium text-slate-500 hover:text-slate-700"
+              className="text-xs font-medium text-slate-500 hover:text-slate-700 disabled:opacity-50"
             >
               Clear Session
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
+              disabled={isBusy}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Save Session
+              {isBusy ? 'Verifying...' : 'Save Session'}
             </button>
           </div>
         </form>

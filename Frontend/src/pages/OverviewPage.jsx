@@ -43,8 +43,10 @@ export default function OverviewPage() {
   const [showFormulas, setShowFormulas] = useState(false);
   const syncStartingRef = useRef(false);
   const pollErrorsRef = useRef(0);
+  const loadSeqRef = useRef(0);
 
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const [ov, fr, lg, sys, syncSt] = await Promise.all([
         getOverviewMetrics(),
@@ -53,6 +55,7 @@ export default function OverviewPage() {
         getSystemHealth(),
         getTmsSyncStatus('open'),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setMetrics(ov.metrics);
       setFormulas(ov.formulas || {});
       setReasons(fr.data || []);
@@ -64,17 +67,21 @@ export default function OverviewPage() {
       setError('');
       setLastRefreshed(new Date());
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       if (err?.response?.status === 401) {
-        promptSignIn('Enter your OPERATOR_API_KEY to load live metrics.');
+        promptSignIn('Enter your OPERATOR_API_KEY or EVALUATOR_API_KEY to load live metrics.', err);
       }
       setError(extractApiError(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [promptSignIn]);
 
   useEffect(() => {
     loadAll();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadAll]);
 
   // Fast 2s progress polling while background sync is running (tolerates transient Render cold starts)

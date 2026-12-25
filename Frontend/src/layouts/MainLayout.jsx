@@ -38,7 +38,7 @@ const PAGE_TITLES = {
 
 export default function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { session, setAuthModalOpen } = useAuth();
+  const { session, authVersion, setAuthModalOpen } = useAuth();
   const location = useLocation();
 
   const title =
@@ -165,7 +165,7 @@ export default function MainLayout() {
         )}
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-          <Outlet />
+          <Outlet key={authVersion} />
         </main>
       </div>
 
