@@ -139,6 +139,24 @@ See [Docs/deployment.md](Docs/deployment.md) for full Render (`render.yaml`), Ve
 
 ---
 
+## Real Use Deployment & Security
+
+For real-world production use, the platform will require proper authentication, authorization, and secure API access.
+
+The following security measures will be implemented:
+
+- **Operator Authentication:** Operators must log in using authorized credentials before accessing operational features.
+- **API Key Management:** Backend API keys must be securely stored using environment variables and never exposed in frontend code.
+- **Role-Based Access Control (RBAC):** Different access permissions for administrators, operators, and read-only viewers.
+- **TMS Integration Security:** Shipment updates, synchronization, and other operational actions must require authorized access.
+- **Gemini API Security:** Gemini API credentials must remain securely stored on the backend.
+- **Customer Data Protection:** PII masking, secure data handling, and appropriate access restrictions must be enforced.
+- **Customer Communication Security:** WhatsApp or other customer communication integrations must use authenticated and secure channels.
+
+**Important:** Before real-world production deployment, authentication, role-based authorization, API-key protection, and appropriate customer-data access controls must be enabled.
+
+---
+
 ## Automated Tests & G1 Benchmark
 
 Run locally:
