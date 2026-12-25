@@ -140,15 +140,29 @@ export default function MainLayout() {
           <button
             type="button"
             onClick={() => setAuthModalOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              session.isEvaluator
+                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
           >
-            <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+            <ShieldCheck className={`h-3.5 w-3.5 ${session.isEvaluator ? 'text-amber-700' : 'text-teal-600'}`} />
             <span className="hidden sm:inline">{session.operatorId}</span>
-            <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-700">
-              {session.role}
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${
+                session.isEvaluator ? 'bg-amber-200/80 text-amber-900' : 'bg-slate-200/80 text-slate-700'
+              }`}
+            >
+              {session.isEvaluator ? 'Evaluator · Read-Only' : session.role}
             </span>
           </button>
         </header>
+
+        {session.isEvaluator && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900">
+            Read-only Evaluator Mode — You can inspect all 7 dashboard tabs. Write actions, edits, syncs, and voice simulations are blocked by the server (HTTP 403), and PII remains masked.
+          </div>
+        )}
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
           <Outlet />

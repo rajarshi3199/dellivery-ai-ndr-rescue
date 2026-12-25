@@ -239,6 +239,27 @@ export async function getConversation(req, res, next) {
   }
 }
 
+export async function loadKnownCustomerPii(awb) {
+  const cleanAwb = String(awb || '').trim();
+  if (!cleanAwb) {
+    return { name: null, phone: null, email: null };
+  }
+  const [shipment, latestNdrEvent] = await Promise.all([
+    Shipment.findOne({ awb: cleanAwb }).select('rawSnapshot.customer').lean(),
+    ShipmentEvent.findOne({ awb: cleanAwb, eventType: TIMELINE_EVENTS.NDR_EVENT_RECEIVED })
+      .sort({ occurredAt: -1, createdAt: -1 })
+      .select('rawPayload.customer')
+      .lean(),
+  ]);
+  const eventCustomer = latestNdrEvent?.rawPayload?.customer || {};
+  const shipCustomer = shipment?.rawSnapshot?.customer || {};
+  return {
+    name: shipCustomer.name || eventCustomer.name || null,
+    phone: shipCustomer.phone || eventCustomer.phone || null,
+    email: shipCustomer.email || eventCustomer.email || null,
+  };
+}
+
 export async function sendConversationMessage(req, res, next) {
   try {
     const parsed = postMessageSchema.safeParse(req.body || {});
@@ -251,10 +272,12 @@ export async function sendConversationMessage(req, res, next) {
       return res.status(404).json({ status: 'error', message: 'Conversation not found' });
     }
 
+    const knownPii = await loadKnownCustomerPii(conv.awb);
     const result = await defaultNdrAgent.processCustomerMessage({
       conversation: conv,
       text: parsed.data.text,
       shipmentService: defaultShipmentService,
+      knownPii,
     });
 
     res.status(200).json({
@@ -295,6 +318,13 @@ export async function getConversationMessages(req, res, next) {
     if (!conv) {
       return res.status(404).json({ status: 'error', message: 'Conversation not found' });
     }
+    const maskForRole = req.operator?.role === 'viewer';
+    const messages = maskForRole
+      ? (conv.messages || []).map((m) => ({
+          ...m,
+          text: m.maskedText || redactTextForLlm(m.text),
+        }))
+      : conv.messages || [];
     res.status(200).json({
       status: 'ok',
       id: String(conv._id),
@@ -302,7 +332,7 @@ export async function getConversationMessages(req, res, next) {
       language: conv.language,
       conversationStatus: conv.status,
       humanTakeover: conv.humanTakeover || { active: false },
-      messages: conv.messages || [],
+      messages,
     });
   } catch (err) {
     next(err);

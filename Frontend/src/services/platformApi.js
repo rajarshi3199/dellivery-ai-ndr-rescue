@@ -19,6 +19,20 @@ export async function getTmsSyncStatus(status = 'open') {
   return res.data;
 }
 
+export async function getTmsActions(params = {}) {
+  const clean = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== '' && v !== null && v !== undefined) clean[k] = v;
+  }
+  const res = await apiClient.get('/tms/actions', { params: clean });
+  return res.data;
+}
+
+export async function reconcileTmsAction(id, payload = {}) {
+  const res = await apiClient.post(`/tms/actions/${encodeURIComponent(id)}/reconcile`, payload);
+  return res.data;
+}
+
 export async function getOverviewMetrics({ includeEval = false } = {}) {
   const res = await apiClient.get('/metrics/overview', { params: { includeEval } });
   return res.data;

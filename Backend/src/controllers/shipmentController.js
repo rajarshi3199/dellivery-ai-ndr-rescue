@@ -306,13 +306,21 @@ export async function getShipmentTimeline(req, res, next) {
       });
     }
 
+    const safeEvents = events.map((ev) => ({
+      ...ev,
+      rawPayload: ev.rawPayload ? maskPii(ev.rawPayload) : null,
+    }));
+    const safeTmsTimeline = Array.isArray(shipment?.rawTimeline)
+      ? shipment.rawTimeline.map((entry) => maskPii(entry))
+      : [];
+
     res.status(200).json({
       status: 'ok',
       awb,
       order,
       lastTimelineSyncedAt: shipment?.lastTimelineSyncedAt || null,
-      tmsTimeline: shipment?.rawTimeline || [],
-      events,
+      tmsTimeline: safeTmsTimeline,
+      events: safeEvents,
     });
   } catch (err) {
     next(err);

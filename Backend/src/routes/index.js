@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { env } from '../config/env.js';
 import healthRoutes from './healthRoutes.js';
+import authRoutes from './authRoutes.js';
 import tmsRoutes from './tmsRoutes.js';
 import shipmentRoutes from './shipmentRoutes.js';
 import conversationRoutes from './conversationRoutes.js';
@@ -12,6 +13,7 @@ import evalRoutes from './evalRoutes.js';
 const router = Router();
 
 router.use('/health', healthRoutes);
+router.use('/auth', authRoutes);
 router.use('/tms', tmsRoutes);
 router.use('/shipments', shipmentRoutes);
 router.use('/conversations', conversationRoutes);

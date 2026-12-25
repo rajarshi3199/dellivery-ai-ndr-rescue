@@ -4,7 +4,7 @@ import { TmsClient } from '../integrations/tms/tmsClient.js';
 import { TmsValidationError } from '../integrations/tms/tmsErrors.js';
 import { ShipmentService } from '../services/shipmentService.js';
 import { defaultNdrAgent } from '../agents/ndrAgent.js';
-import { startConversationWithService } from './conversationController.js';
+import { loadKnownCustomerPii, startConversationWithService } from './conversationController.js';
 import { getEvalTmsApiKey, hashApiKey, setEvalTmsApiKey } from '../services/evalKeyStore.js';
 
 const evalCreateSchema = z.object({
@@ -76,14 +76,24 @@ export async function postEvalConversationMessage(req, res, next) {
     }
 
     const evalApiKey = getEvalTmsApiKey(conversation._id);
-    const shipmentService = evalApiKey
-      ? buildScopedShipmentService(evalApiKey)
-      : buildScopedShipmentService(process.env.TMS_API_KEY);
+    if (!evalApiKey) {
+      // Never silently fall back to the platform's own TMS_API_KEY.
+      return res.status(409).json({
+        status: 'error',
+        code: 'EVAL_KEY_EXPIRED',
+        message:
+          'Evaluation TMS API key session is missing or expired. Create a new evaluation conversation via POST /api/eval/conversations.',
+      });
+    }
+
+    const shipmentService = buildScopedShipmentService(evalApiKey);
+    const knownPii = await loadKnownCustomerPii(conversation.awb);
 
     const result = await defaultNdrAgent.processCustomerMessage({
       conversation,
       text: parsed.data.text,
       shipmentService,
+      knownPii,
     });
 
     res.status(200).json({

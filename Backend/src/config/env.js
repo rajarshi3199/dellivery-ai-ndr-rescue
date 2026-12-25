@@ -25,6 +25,8 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val === 'true'),
   OPERATOR_API_KEY: z.string().default(''),
+  EVALUATOR_API_KEY: z.string().default(''),
+  USD_TO_INR_RATE: z.coerce.number().positive().default(85),
   REMINDER_DELAY_MS: z.coerce.number().int().positive().default(30 * 60 * 1000),
   ESCALATION_DELAY_MS: z.coerce.number().int().positive().default(60 * 60 * 1000),
   REMINDER_WORKER_INTERVAL_MS: z.coerce.number().int().positive().default(60 * 1000),

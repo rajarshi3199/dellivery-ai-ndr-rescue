@@ -7,6 +7,15 @@ import { Conversation } from '../models/Conversation.js';
 import { TMSAction } from '../models/TMSAction.js';
 import { ShipmentEvent } from '../models/ShipmentEvent.js';
 import { TIMELINE_EVENTS } from '../services/timelineService.js';
+import { env } from '../config/env.js';
+
+export function computeMedian(values = []) {
+  const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  const median = nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  return Number(median.toFixed(1));
+}
 
 const DEFAULT_EVAL_SUMMARY_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -130,6 +139,7 @@ export async function getOverviewMetrics(req, res, next) {
           $group: {
             _id: null,
             avgMinutes: { $avg: '$durationMinutes' },
+            durations: { $push: '$durationMinutes' },
             count: { $sum: 1 },
           },
         },
@@ -148,6 +158,8 @@ export async function getOverviewMetrics(req, res, next) {
       resolutionAgg.length > 0 && typeof resolutionAgg[0].avgMinutes === 'number'
         ? Number(resolutionAgg[0].avgMinutes.toFixed(1))
         : null;
+    const medianResolutionTimeMinutes =
+      resolutionAgg.length > 0 ? computeMedian(resolutionAgg[0].durations || []) : null;
 
     res.status(200).json({
       status: 'ok',
@@ -162,6 +174,7 @@ export async function getOverviewMetrics(req, res, next) {
         rescuePercentage,
         contactedRescuePercentage,
         avgResolutionTimeMinutes,
+        medianResolutionTimeMinutes,
         pendingConversations,
         escalatedConversations,
         optOuts,
@@ -176,6 +189,7 @@ export async function getOverviewMetrics(req, res, next) {
         rescuePercentage: '(rescuedShipments / totalNdrShipments) * 100',
         contactedRescuePercentage: '(rescuedShipments / customersContacted) * 100',
         avgResolutionTimeMinutes: 'Mean (outcome.completedAt - createdAt) in minutes across resolved conversations.',
+        medianResolutionTimeMinutes: 'Median (outcome.completedAt - createdAt) in minutes across resolved conversations (target: < 120 min).',
         pendingConversations: 'Conversations in status [active, awaiting_confirmation, human_takeover].',
         escalatedConversations: 'Conversations in status [escalated_to_ops, closed_politely].',
         optOuts: 'Conversations in status = opted_out.',
@@ -383,6 +397,11 @@ export async function loadEvaluationSummary(summaryPath = DEFAULT_EVAL_SUMMARY_P
       rescuedShipments: s.usageAndCost.rescuedShipments,
       estimatedCostUsd: s.usageAndCost.estimatedCostUsd,
       estimatedCostPerRescuedUsd: s.usageAndCost.estimatedCostPerRescuedUsd,
+      approxUsdToInrRate: env.USD_TO_INR_RATE,
+      estimatedCostInr: Number((s.usageAndCost.estimatedCostUsd * env.USD_TO_INR_RATE).toFixed(2)),
+      estimatedCostPerRescuedInr: Number(
+        (s.usageAndCost.estimatedCostPerRescuedUsd * env.USD_TO_INR_RATE).toFixed(2)
+      ),
       costDisclaimer: s.usageAndCost.costDisclaimer,
     },
   };

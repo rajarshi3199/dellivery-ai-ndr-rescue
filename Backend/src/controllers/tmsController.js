@@ -1,6 +1,9 @@
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { defaultTmsClient } from '../integrations/tms/tmsClient.js';
 import { defaultNdrPollingService } from '../services/ndrPollingService.js';
+import { defaultShipmentService } from '../services/shipmentService.js';
+import { TMSAction } from '../models/TMSAction.js';
 import { getDatabaseState } from '../config/database.js';
 import { TmsValidationError } from '../integrations/tms/tmsErrors.js';
 
@@ -73,6 +76,80 @@ export async function getTmsSyncStatus(req, res, next) {
     res.status(200).json({
       status: 'ok',
       progress,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const reconcileSchema = z.object({
+  markAs: z.enum(['reconciled', 'failed']).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export async function listTmsActions(req, res, next) {
+  try {
+    const filter = {};
+    if (req.query.awb) filter.awb = String(req.query.awb).trim();
+    if (req.query.status) filter.status = String(req.query.status).trim();
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 200);
+    const items = await TMSAction.find(filter)
+      .select('awb actionType idempotencyKey status responseStatus attemptCount lastAttemptAt lastError reconciliation createdAt updatedAt')
+      .sort({ updatedAt: -1 })
+      .limit(limit)
+      .lean();
+    res.status(200).json({ status: 'ok', data: items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reconcileTmsAction(req, res, next) {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new TmsValidationError('Invalid TMS action ID.');
+    }
+    const parsed = reconcileSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      throw new TmsValidationError('Invalid reconciliation payload.', {
+        meta: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const existing = await TMSAction.findById(id).select('status awb actionType').lean();
+    if (!existing) {
+      return res.status(404).json({
+        status: 'error',
+        code: 'TMS_ACTION_NOT_FOUND',
+        message: 'TMS action not found.',
+      });
+    }
+
+    if (existing.status !== 'ambiguous') {
+      return res.status(409).json({
+        status: 'error',
+        code: 'ACTION_NOT_AMBIGUOUS',
+        message: `Action is already "${existing.status}" and cannot be reconciled again.`,
+      });
+    }
+
+    const operatorId = req.operator?.id || 'operator';
+    const noteText = parsed.data.notes
+      ? `[${operatorId}] ${parsed.data.notes}`
+      : `[${operatorId}] Reconciled read-only via GET /v1/shipments/${existing.awb}`;
+
+    const result = await defaultShipmentService.actionService.reconcileAmbiguousAction(id, {
+      markAs: parsed.data.markAs || null,
+      notes: noteText,
+    });
+
+    res.status(200).json({
+      status: 'ok',
+      data: {
+        action: result.action,
+        timelineCount: result.timelineCount,
+      },
     });
   } catch (err) {
     next(err);

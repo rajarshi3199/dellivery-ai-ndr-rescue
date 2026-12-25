@@ -12,6 +12,7 @@ export const logger = pino({
       'req.headers["idempotency-key"]',
       'req.body.tms_api_key',
       'OPERATOR_API_KEY',
+      'EVALUATOR_API_KEY',
       'TMS_API_KEY',
       'LLM_API_KEY',
       'MONGODB_URI',

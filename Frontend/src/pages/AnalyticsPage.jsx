@@ -115,6 +115,43 @@ export default function AnalyticsPage() {
         </div>
       )}
 
+      {/* Live Resolution Time Summary */}
+      {overview?.metrics && (
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Avg Resolution Time (Live)</p>
+            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+              {overview.metrics.avgResolutionTimeMinutes !== null &&
+              overview.metrics.avgResolutionTimeMinutes !== undefined
+                ? `${overview.metrics.avgResolutionTimeMinutes} min`
+                : '—'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Median Resolution Time (Live)</p>
+            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+              {overview.metrics.medianResolutionTimeMinutes !== null &&
+              overview.metrics.medianResolutionTimeMinutes !== undefined
+                ? `${overview.metrics.medianResolutionTimeMinutes} min`
+                : '—'}
+            </p>
+            <p className="mt-0.5 text-[10px] text-slate-400">Pilot target: &lt; 120 min</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Rescued Shipments (Live)</p>
+            <p className="mt-1.5 text-xl font-bold text-emerald-700 tabular-nums">
+              {overview.metrics.rescuedShipments}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Rescue Rate (Live)</p>
+            <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
+              {overview.metrics.rescuePercentage}%
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Daily NDR Trends */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <h3 className="text-sm font-semibold text-slate-900">Daily NDR Trends (Last 14 Days, UTC)</h3>
@@ -248,6 +285,18 @@ export default function AnalyticsPage() {
                 {
                   label: 'Estimated Cost',
                   value: `$${evalSummary.usageAndCost.estimatedCostUsd.toFixed(6)}`,
+                  sub:
+                    typeof evalSummary.usageAndCost.estimatedCostInr === 'number'
+                      ? `~₹${evalSummary.usageAndCost.estimatedCostInr.toFixed(2)} INR`
+                      : null,
+                },
+                {
+                  label: 'Est. Cost / Rescued',
+                  value: `$${evalSummary.usageAndCost.estimatedCostPerRescuedUsd.toFixed(6)}`,
+                  sub:
+                    typeof evalSummary.usageAndCost.estimatedCostPerRescuedInr === 'number'
+                      ? `~₹${evalSummary.usageAndCost.estimatedCostPerRescuedInr.toFixed(2)} / rescue`
+                      : null,
                 },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
@@ -255,6 +304,7 @@ export default function AnalyticsPage() {
                   <p className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
                     {item.value}
                   </p>
+                  {item.sub && <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">{item.sub}</p>}
                 </div>
               ))}
             </div>
@@ -290,7 +340,10 @@ export default function AnalyticsPage() {
             <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
               <span>
-                <strong>Cost Estimate Notice:</strong> {evalSummary.usageAndCost.costDisclaimer}
+                <strong>Cost Estimate Notice:</strong> {evalSummary.usageAndCost.costDisclaimer}{' '}
+                {evalSummary.usageAndCost.approxUsdToInrRate
+                  ? `Approximate INR uses a placeholder conversion rate of ₹${evalSummary.usageAndCost.approxUsdToInrRate}/USD.`
+                  : ''}
               </span>
             </div>
           </div>

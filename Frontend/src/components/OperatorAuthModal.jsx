@@ -79,7 +79,7 @@ export default function OperatorAuthModal() {
 
           <div>
             <label className="block text-xs font-medium text-slate-700">
-              Operator API Key <span className="font-normal text-slate-400">(optional in local dev)</span>
+              Access Key <span className="font-normal text-slate-400">(OPERATOR_API_KEY or EVALUATOR_API_KEY)</span>
             </label>
             <input
               type="password"
@@ -87,8 +87,11 @@ export default function OperatorAuthModal() {
               onChange={(e) => setApiKey(e.target.value)}
               autoComplete="off"
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none"
-              placeholder="Paste OPERATOR_API_KEY if enabled on backend"
+              placeholder="Paste access key (evaluator keys are read-only)"
             />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Evaluator keys are locked to read-only viewer permissions by the server regardless of the role selected above.
+            </p>
           </div>
 
           <div className="flex items-center justify-between pt-2">
