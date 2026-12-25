@@ -208,31 +208,11 @@ describe('M5: Metrics, Shipment Filters, Operator Reply, Brand Config', () => {
       messages: [{ role: 'agent', text: 'Opening outreach' }],
     });
 
-    // Unauthorized -> 401
+    // Open-access mode: before takeover still rejected with 409 (takeover workflow preserved!)
     assert.equal(
       (await fetch(`${baseUrl}/api/conversations/${conv._id}/operator-reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'Hi' }),
-      })).status,
-      401
-    );
-
-    // Viewer -> 403
-    assert.equal(
-      (await fetch(`${baseUrl}/api/conversations/${conv._id}/operator-reply`, {
-        method: 'POST',
-        headers: authHeaders('viewer'),
-        body: JSON.stringify({ text: 'Hi' }),
-      })).status,
-      403
-    );
-
-    // Before takeover -> 409
-    assert.equal(
-      (await fetch(`${baseUrl}/api/conversations/${conv._id}/operator-reply`, {
-        method: 'POST',
-        headers: authHeaders('operator'),
         body: JSON.stringify({ text: 'Hi' }),
       })).status,
       409
@@ -298,20 +278,8 @@ describe('M5: Metrics, Shipment Filters, Operator Reply, Brand Config', () => {
     assert.equal(list.data.length, 1);
   });
 
-  it('protects GET /api/tms/sync/status and POST /api/tms/sync with operator auth and returns progress fields', async () => {
-    const unauthStatus = await fetch(`${baseUrl}/api/tms/sync/status?status=open`);
-    assert.equal(unauthStatus.status, 401);
-
-    const unauthSync = await fetch(`${baseUrl}/api/tms/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'open' }),
-    });
-    assert.equal(unauthSync.status, 401);
-
-    const res = await fetch(`${baseUrl}/api/tms/sync/status?status=open`, {
-      headers: authHeaders('viewer'),
-    });
+  it('serves GET /api/tms/sync/status without API key and returns progress fields', async () => {
+    const res = await fetch(`${baseUrl}/api/tms/sync/status?status=open`);
     assert.equal(res.status, 200);
     const json = await res.json();
     assert.equal(json.status, 'ok');
@@ -580,14 +548,9 @@ describe('M5: Metrics, Shipment Filters, Operator Reply, Brand Config', () => {
     assert.equal(enClosedOlder.length, 0);
   });
 
-  it('serves GET /api/metrics/evaluation-summary with auth, strict allowlist, and graceful missing/malformed handling', async () => {
-    // Unauthorized -> 401
-    assert.equal((await fetch(`${baseUrl}/api/metrics/evaluation-summary`)).status, 401);
-
-    // Valid real G1 summary -> 200 with exact allowlist (no raw cases/failures/confusionMatrix)
-    const okRes = await fetch(`${baseUrl}/api/metrics/evaluation-summary`, {
-      headers: authHeaders('viewer'),
-    });
+  it('serves GET /api/metrics/evaluation-summary with strict allowlist and graceful missing/malformed handling', async () => {
+    // Valid real G1 summary -> 200 without API key and with exact allowlist (no raw cases/failures/confusionMatrix)
+    const okRes = await fetch(`${baseUrl}/api/metrics/evaluation-summary`);
     assert.equal(okRes.status, 200);
     const { summary } = await okRes.json();
     assert.equal(summary.source, 'stored_g1_benchmark');

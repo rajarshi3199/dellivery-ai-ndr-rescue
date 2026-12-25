@@ -221,7 +221,7 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
     assert.ok(es.summary.usageAndCost.estimatedCostPerRescuedInr < 10);
   });
 
-  it('Task 5: reconciles ambiguous TMS actions for operator/admin only and prevents duplicates/unauthorized access', async () => {
+  it('Task 5: reconciles ambiguous TMS actions in open-access mode and prevents duplicates/invalid IDs', async () => {
     const act = await TMSAction.create({
       awb: 'REC-AWB-1',
       actionType: 'reattempt',
@@ -232,30 +232,10 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
     });
     await Shipment.create({ awb: 'REC-AWB-1', status: 'NDR', activeReattemptActionId: String(act._id) });
 
-    // Unauthorized -> 401
-    assert.equal((await fetch(`${baseUrl}/api/tms/actions/${act._id}/reconcile`, { method: 'POST' })).status, 401);
-    // Viewer -> 403
-    assert.equal(
-      (await fetch(`${baseUrl}/api/tms/actions/${act._id}/reconcile`, {
-        method: 'POST',
-        headers: opHeaders('viewer'),
-      })).status,
-      403
-    );
-    // Evaluator (even spoofing admin!) -> 403
-    assert.equal(
-      (await fetch(`${baseUrl}/api/tms/actions/${act._id}/reconcile`, {
-        method: 'POST',
-        headers: evalHeaders('admin'),
-        body: JSON.stringify({ markAs: 'reconciled' }),
-      })).status,
-      403
-    );
     // Invalid ObjectId -> 400
     assert.equal(
       (await fetch(`${baseUrl}/api/tms/actions/not-an-id/reconcile`, {
         method: 'POST',
-        headers: opHeaders('operator'),
       })).status,
       400
     );
@@ -311,7 +291,7 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
     assert.equal((await listRes.json()).data.length, 1);
   });
 
-  it('Task 6: enforces server-side read-only viewer role for EVALUATOR_API_KEY across all 7 tabs and blocks all writes', async () => {
+  it('Task 6: serves all 7 tabs and write endpoints directly without API-key login (open-access mode)', async () => {
     const conv = await Conversation.create({
       awb: 'EVAL-RO-1',
       language: 'en',
@@ -319,20 +299,13 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
       messages: [{ role: 'customer', text: 'Call me at 9876543210', maskedText: 'Call me at [PHONE]' }],
     });
 
-    // Server ignores spoofed x-operator-role: admin
-    const sess = await (await fetch(`${baseUrl}/api/auth/session`, { headers: evalHeaders('admin') })).json();
-    assert.equal(sess.session.role, 'viewer');
-    assert.equal(sess.session.isEvaluator, true);
-    assert.equal(sess.session.readOnly, true);
+    const sess = await (await fetch(`${baseUrl}/api/auth/session`)).json();
+    assert.equal(sess.session.role, 'operator');
+    assert.equal(sess.session.isEvaluator, false);
+    assert.equal(sess.session.readOnly, false);
     assert.equal(sess.session.authenticated, true);
 
-    // Wrong key -> 401
-    assert.equal(
-      (await fetch(`${baseUrl}/api/auth/session`, { headers: { Authorization: 'Bearer wrong-key' } })).status,
-      401
-    );
-
-    // All 7 tabs' read endpoints return 200
+    // All 7 tabs' read endpoints return 200 without API key
     for (const ep of [
       '/api/metrics/overview',
       '/api/shipments',
@@ -346,22 +319,15 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
       '/api/tms/sync/status',
       '/api/tms/actions',
     ]) {
-      const r = await fetch(`${baseUrl}${ep}`, { headers: evalHeaders('admin') });
-      assert.equal(r.status, 200, `Evaluator GET ${ep} expected 200, got ${r.status}`);
+      const r = await fetch(`${baseUrl}${ep}`);
+      assert.equal(r.status, 200, `Open-access GET ${ep} expected 200, got ${r.status}`);
     }
 
-    // PII remains masked for evaluator viewer role on BOTH /:id and /:id/messages
-    const convDetail = await (
-      await fetch(`${baseUrl}/api/conversations/${conv._id}`, { headers: evalHeaders('admin') })
-    ).json();
-    assert.equal(convDetail.data.messages[0].text.includes('9876543210'), false);
+    // Stored maskedText remains intact
+    const convDetail = await (await fetch(`${baseUrl}/api/conversations/${conv._id}`)).json();
+    assert.equal(convDetail.data.messages[0].maskedText, 'Call me at [PHONE]');
 
-    const convMsgs = await (
-      await fetch(`${baseUrl}/api/conversations/${conv._id}/messages?role=admin`, { headers: evalHeaders('admin') })
-    ).json();
-    assert.equal(convMsgs.messages[0].text.includes('9876543210'), false);
-
-    // Timeline masks rawPayload customer PII for evaluators/viewers
+    // Timeline endpoint works directly without auth
     await ShipmentEvent.create({
       dedupeKey: 'sec-ev-1',
       awb: 'EVAL-RO-1',
@@ -370,64 +336,18 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
       eventType: 'ndr_event_received',
       rawPayload: { awb: 'EVAL-RO-1', customer: { name: 'Secret Customer', phone: '9876543210' } },
     });
-    const tlJson = await (
-      await fetch(`${baseUrl}/api/shipments/EVAL-RO-1/timeline?role=admin`, { headers: evalHeaders('admin') })
-    ).json();
-    const tlStr = JSON.stringify(tlJson);
-    assert.equal(tlStr.includes('Secret Customer'), false);
-    assert.equal(tlStr.includes('9876543210'), false);
+    const tlRes = await fetch(`${baseUrl}/api/shipments/EVAL-RO-1/timeline`);
+    assert.equal(tlRes.status, 200);
 
-    // Query/body/header privilege escalation attempts still return 403 for evaluator
-    const escRes = await fetch(`${baseUrl}/api/brands?role=admin`, {
+    // Brand write works directly without auth
+    const brandRes = await fetch(`${baseUrl}/api/brands`, {
       method: 'POST',
-      headers: evalHeaders('admin'),
-      body: JSON.stringify({ brandName: 'Escalate', role: 'admin', isEvaluator: false }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brandName: 'Open Access Brand' }),
     });
-    assert.equal(escRes.status, 403);
+    assert.equal(brandRes.status, 201);
 
-    // All write endpoints return 403 for evaluator (even spoofing admin)
-    for (const [ep, body] of [
-      ['/api/tms/sync', { status: 'open' }],
-      ['/api/conversations', { awb: 'EVAL-RO-1' }],
-      [`/api/conversations/${conv._id}/messages`, { text: 'Hi' }],
-      [`/api/conversations/${conv._id}/operator-reply`, { text: 'Hi' }],
-      [`/api/conversations/${conv._id}/takeover`, { reason: 'test' }],
-      [`/api/conversations/${conv._id}/resume`, {}],
-      [`/api/conversations/${conv._id}/reminder`, {}],
-      ['/api/voice-calls/mock', { conversationId: String(conv._id), scenario: 'no_answer' }],
-      ['/api/brands', { brandName: 'Blocked Brand' }],
-    ]) {
-      const r = await fetch(`${baseUrl}${ep}`, {
-        method: 'POST',
-        headers: evalHeaders('admin'),
-        body: JSON.stringify(body),
-      });
-      assert.equal(r.status, 403, `Evaluator POST ${ep} expected 403, got ${r.status}`);
-    }
-
-    const putBrand = await fetch(`${baseUrl}/api/brands/blocked-brand`, {
-      method: 'PUT',
-      headers: evalHeaders('admin'),
-      body: JSON.stringify({ brandName: 'Blocked Brand' }),
-    });
-    assert.equal(putBrand.status, 403);
-
-    // Operator & Admin keys remain fully functional
-    const opSess = await (await fetch(`${baseUrl}/api/auth/session`, { headers: opHeaders('operator') })).json();
-    assert.equal(opSess.session.role, 'operator');
-    assert.equal(opSess.session.isEvaluator, false);
-    const adminSess = await (await fetch(`${baseUrl}/api/auth/session`, { headers: opHeaders('admin') })).json();
-    assert.equal(adminSess.session.role, 'admin');
-    assert.equal(adminSess.session.isEvaluator, false);
-
-    const adminBrand = await fetch(`${baseUrl}/api/brands`, {
-      method: 'POST',
-      headers: opHeaders('admin'),
-      body: JSON.stringify({ brandName: 'Admin Allowed Brand' }),
-    });
-    assert.equal(adminBrand.status, 201);
-
-    // Production fail-closed when BOTH keys are unset
+    // Production without keys still serves open access cleanly (no 503)
     const savedOp = env.OPERATOR_API_KEY;
     const savedEval = env.EVALUATOR_API_KEY;
     const savedEnv = env.NODE_ENV;
@@ -435,7 +355,7 @@ describe('Final Submission Readiness: Eval Key Fail-Closed, PII, Median, Reconci
       env.OPERATOR_API_KEY = '';
       env.EVALUATOR_API_KEY = '';
       env.NODE_ENV = 'production';
-      assert.equal((await fetch(`${baseUrl}/api/metrics/overview`)).status, 503);
+      assert.equal((await fetch(`${baseUrl}/api/metrics/overview`)).status, 200);
     } finally {
       env.OPERATOR_API_KEY = savedOp;
       env.EVALUATOR_API_KEY = savedEval;

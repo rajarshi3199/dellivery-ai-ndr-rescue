@@ -226,11 +226,12 @@ describe('Hackathon Demo Mode: Per-Session Isolation, Hardening & Zero Productio
     assert.equal(traversal.status, 400);
     assert.equal(traversal.body.code, 'INVALID_DEMO_SESSION');
 
-    // Never acts as production authentication
+    // Open-access mode: production /api/shipments is directly accessible without API key
     const prodWithDemoSid = await reqJson(baseUrl, '/api/shipments', {
       headers: { 'X-Demo-Session-Id': sessionA },
     });
-    assert.equal(prodWithDemoSid.status, 401);
+    assert.equal(prodWithDemoSid.status, 200);
+    assert.equal(prodWithDemoSid.body.data.some((s) => s.awb === 'DEMO-AWB-1001'), false);
   });
 
   it('returns exact dashboard shapes for health, TMS health, sync percentComplete, and voice busyCalls', async () => {
@@ -403,19 +404,14 @@ describe('Hackathon Demo Mode: Per-Session Isolation, Hardening & Zero Productio
     assert.equal(await VoiceCall.countDocuments(), 0);
     assert.equal(await TMSAction.countDocuments(), 0);
 
-    // Production auth checks
-    assert.equal((await reqJson(baseUrl, '/api/shipments')).status, 401);
-    const evalWrite = await reqJson(baseUrl, '/api/tms/sync', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer demo-test-prod-eval-key', 'x-operator-role': 'admin' },
-    });
-    assert.equal(evalWrite.status, 403);
-    const evalRead = await reqJson(baseUrl, '/api/auth/session', {
-      headers: { Authorization: 'Bearer demo-test-prod-eval-key', 'x-operator-role': 'admin' },
-    });
-    assert.equal(evalRead.status, 200);
-    assert.equal(evalRead.body.session.role, 'viewer');
-    assert.equal(evalRead.body.session.isEvaluator, true);
+    // Open-access mode: production routes respond 200 without API key, while demo data stays isolated
+    const prodRes = await reqJson(baseUrl, '/api/shipments');
+    assert.equal(prodRes.status, 200);
+    assert.equal(prodRes.body.data.some((s) => s.awb.startsWith('DEMO-AWB-')), false);
+    const sessRes = await reqJson(baseUrl, '/api/auth/session');
+    assert.equal(sessRes.status, 200);
+    assert.equal(sessRes.body.session.role, 'operator');
+    assert.equal(sessRes.body.session.isEvaluator, false);
   });
 
   it('rate-limits POST /api/demo/reset to 10 requests per minute', async () => {

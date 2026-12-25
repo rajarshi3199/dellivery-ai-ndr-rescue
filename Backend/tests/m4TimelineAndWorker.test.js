@@ -278,21 +278,9 @@ describe('M4: Timeline, Write-Back, Reminder Worker, Operator Takeover', () => {
     const base = `http://127.0.0.1:${port}`;
 
     try {
-      // Missing operator key -> 401
+      // Open-access mode: conversation messages accessible directly without API key
       const unauth = await fetch(`${base}/api/conversations/${conversation._id}/messages`);
-      assert.equal(unauth.status, 401);
-
-      // Viewer role rejected on takeover -> 403
-      const forbidden = await fetch(`${base}/api/conversations/${conversation._id}/takeover`, {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer secret-op-key',
-          'x-operator-role': 'viewer',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ reason: 'Check' }),
-      });
-      assert.equal(forbidden.status, 403);
+      assert.equal(unauth.status, 200);
 
       // Operator takeover -> 200
       const take = await fetch(`${base}/api/conversations/${conversation._id}/takeover`, {

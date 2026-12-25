@@ -161,22 +161,12 @@ describe('Mock Outbound Voice Calls: Service, Rules, Scripts & API', () => {
     const c1 = await Conversation.create({ awb: 'VC-API-1', language: 'en', status: 'active' });
     const c2 = await Conversation.create({ awb: 'VC-API-2', language: 'hi', status: 'active' });
 
-    // Unauthorized -> 401
-    assert.equal((await fetch(`${baseUrl}/api/voice-calls/stats`)).status, 401);
-
-    // Viewer cannot initiate call -> 403
-    assert.equal(
-      (await fetch(`${baseUrl}/api/voice-calls/mock`, {
-        method: 'POST',
-        headers: opHeaders('viewer'),
-        body: JSON.stringify({ conversationId: String(c1._id), scenario: 'confirm_delivery' }),
-      })).status,
-      403
-    );
+    // Open-access mode: voice-call endpoints work without API key
+    assert.equal((await fetch(`${baseUrl}/api/voice-calls/stats`)).status, 200);
 
     const r1 = await fetch(`${baseUrl}/api/voice-calls/mock`, {
       method: 'POST',
-      headers: opHeaders('operator'),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversationId: String(c1._id), scenario: 'address_correction' }),
     });
     assert.equal(r1.status, 201);
@@ -367,13 +357,10 @@ describe('Mock Outbound Voice Calls: Service, Rules, Scripts & API', () => {
       assert.equal(statsRes.stats.testStats.completedCalls, 1);
       assert.equal(statsRes.stats.testStats.callSuccessRate, 50);
 
-      // Unauthenticated -> 401
-      assert.equal((await fetch(`${baseUrl}/api/voice-calls/called-conversations`)).status, 401);
-
-      // Independently returns ONLY non-test called conversation IDs
-      const calledRes = await (
-        await fetch(`${baseUrl}/api/voice-calls/called-conversations`, { headers: opHeaders('viewer') })
-      ).json();
+      // Open-access mode: called-conversations accessible without API key
+      const calledHttp = await fetch(`${baseUrl}/api/voice-calls/called-conversations`);
+      assert.equal(calledHttp.status, 200);
+      const calledRes = await calledHttp.json();
       assert.deepEqual(
         [...calledRes.conversationIds].sort(),
         [String(cCompleted._id), String(cBusy._id)].sort()

@@ -64,19 +64,10 @@ describe('API Base URL Normalization & /api/tms/sync/status Route Contract', () 
     const badJson = await badPath.json();
     assert.equal(badJson.message, 'Route not found: GET /tms/sync/status?status=open');
 
-    // Correct /api prefix without auth -> 401 (proves route IS registered)
+    // Correct /api prefix without auth -> 200 (open-access mode enabled, route registered)
     const unauth = await fetch(`${baseUrl}/api/tms/sync/status?status=open`);
-    assert.equal(unauth.status, 401);
-
-    // Correct /api prefix with viewer auth -> 200
-    const ok = await fetch(`${baseUrl}/api/tms/sync/status?status=open`, {
-      headers: {
-        Authorization: 'Bearer api-url-test-secret',
-        'x-operator-role': 'viewer',
-      },
-    });
-    assert.equal(ok.status, 200);
-    const okJson = await ok.json();
+    assert.equal(unauth.status, 200);
+    const okJson = await unauth.json();
     assert.equal(okJson.status, 'ok');
     assert.equal('progress' in okJson, true);
   });

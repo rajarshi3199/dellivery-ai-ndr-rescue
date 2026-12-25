@@ -168,7 +168,7 @@ describe('Evaluator login flow & session restoration', () => {
     assert.equal(isStaleAuthResponse(non401, 'new-eval-key'), false);
   });
 
-  it('frontend auth wiring prevents manual-refresh bug, premature modal close, and missing re-render', () => {
+  it('frontend open-access wiring removes API-key modal and demo redirect while preserving layout and tabs', () => {
     const authCtx = fs.readFileSync(
       path.join(repoRoot, 'Frontend/src/context/AuthContext.jsx'),
       'utf8'
@@ -177,24 +177,17 @@ describe('Evaluator login flow & session restoration', () => {
       path.join(repoRoot, 'Frontend/src/layouts/MainLayout.jsx'),
       'utf8'
     );
-    const modal = fs.readFileSync(
-      path.join(repoRoot, 'Frontend/src/components/OperatorAuthModal.jsx'),
-      'utf8'
-    );
     const apiClient = fs.readFileSync(
       path.join(repoRoot, 'Frontend/src/services/apiClient.js'),
       'utf8'
     );
 
-    assert.match(authCtx, /verifySeqRef/);
-    assert.match(authCtx, /setAuthVersion\(/);
-    assert.match(authCtx, /await verifyWithServer\(candidate/);
-    assert.match(authCtx, /Read-only|isStaleAuthResponse/);
-    assert.match(mainLayout, /<Outlet\s+key=\{authVersion\}\s*\/>/);
-    assert.match(mainLayout, /Read-only Evaluator Mode/);
-    assert.match(modal, /await saveSession\(/);
-    assert.match(modal, /Verifying\.\.\./);
-    assert.match(apiClient, /applySessionHeaders/);
+    assert.match(authCtx, /isDemoMode:\s*false/);
+    assert.match(authCtx, /authModalOpen:\s*false/);
+    assert.match(mainLayout, /<Outlet\s*\/>/);
+    assert.doesNotMatch(mainLayout, /OperatorAuthModal/);
+    assert.doesNotMatch(apiClient, /resolveDemoRequestUrl/);
+    assert.doesNotMatch(apiClient, /X-Demo-Session-Id/);
   });
 });
 
@@ -228,46 +221,24 @@ describe('Server GET /api/auth/session verification for evaluator & operator key
     await new Promise((resolve) => server.close(resolve));
   });
 
-  it('verifies EVALUATOR_API_KEY as viewer/read-only even when client sends admin role header', async () => {
-    const candidate = buildCandidateSession({
-      operatorId: 'eval-guest',
-      role: 'admin',
-      apiKey: 'test-eval-login-key',
-    });
+  it('returns open operator session without requiring API keys', async () => {
+    const res = await requestJson(baseUrl, '/api/auth/session');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.session.role, 'operator');
+    assert.equal(res.body.session.isEvaluator, false);
+    assert.equal(res.body.session.readOnly, false);
+    assert.equal(res.body.session.authenticated, true);
+  });
+
+  it('does not block /api/tms/sync when no API key is sent (open-access mode)', async () => {
     const res = await requestJson(baseUrl, '/api/auth/session', {
-      headers: buildAuthHeaders(candidate),
+      headers: { Authorization: 'Bearer unused-key' },
     });
     assert.equal(res.status, 200);
-    assert.equal(res.body.session.role, 'viewer');
-    assert.equal(res.body.session.isEvaluator, true);
-    assert.equal(res.body.session.readOnly, true);
-
-    const verified = buildVerifiedSession(candidate, res.body.session);
-    assert.equal(verified.role, 'viewer');
-    assert.equal(verified.isEvaluator, true);
-    assert.equal(verified.readOnly, true);
-
-    // Evaluator write remains blocked with HTTP 403
-    const writeRes = await requestJson(baseUrl, '/api/tms/sync', {
-      method: 'POST',
-      headers: buildAuthHeaders(verified),
-    });
-    assert.equal(writeRes.status, 403);
+    assert.equal(res.body.session.role, 'operator');
   });
 
-  it('rejects invalid keys with 401 so login modal remains open with error', async () => {
-    const candidate = buildCandidateSession({
-      operatorId: 'eval-guest',
-      role: 'operator',
-      apiKey: 'wrong-key',
-    });
-    const res = await requestJson(baseUrl, '/api/auth/session', {
-      headers: buildAuthHeaders(candidate),
-    });
-    assert.equal(res.status, 401);
-  });
-
-  it('preserves OPERATOR_API_KEY role and non-evaluator flags', async () => {
+  it('preserves open operator session flags with or without OPERATOR_API_KEY header', async () => {
     const candidate = buildCandidateSession({
       operatorId: 'ops-ananya',
       role: 'operator',

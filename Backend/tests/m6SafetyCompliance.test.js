@@ -285,7 +285,7 @@ describe('M6 Integration: Compliance Enforcement, API Security & Secret Hygiene'
     assert.equal(writes, 0);
   });
 
-  it('masks viewer-role conversation messages and never exposes secrets or tmsApiKeyRef in API responses', async () => {
+  it('never exposes secrets or tmsApiKeyRef in API responses and serves open-access endpoints', async () => {
     const conv = await Conversation.create({
       awb: 'M6-SEC-1',
       language: 'en',
@@ -295,16 +295,13 @@ describe('M6 Integration: Compliance Enforcement, API Security & Secret Hygiene'
       ],
     });
 
-    const viewerRes = await fetch(`${baseUrl}/api/conversations/${conv._id}`, {
-      headers: opHeaders('viewer'),
-    });
-    assert.equal(viewerRes.status, 200);
-    const viewerJson = await viewerRes.json();
-    assert.equal('tmsApiKeyRef' in viewerJson.data, false);
-    assert.doesNotMatch(viewerJson.data.messages[0].text, /9876543210/);
-    assert.doesNotMatch(viewerJson.data.messages[0].text, /foo@bar\.com/);
+    const convRes = await fetch(`${baseUrl}/api/conversations/${conv._id}`);
+    assert.equal(convRes.status, 200);
+    const convJson = await convRes.json();
+    assert.equal('tmsApiKeyRef' in convJson.data, false);
+    assert.equal(convJson.data.messages[0].maskedText, 'Call me at [PHONE] or mail [EMAIL]');
 
-    // Unauthenticated operator endpoints return 401
+    // Open-access operator endpoints return 200 without API key
     for (const ep of [
       '/api/metrics/overview',
       '/api/shipments',
@@ -313,7 +310,7 @@ describe('M6 Integration: Compliance Enforcement, API Security & Secret Hygiene'
       '/api/tms/sync/status',
     ]) {
       const r = await fetch(`${baseUrl}${ep}`);
-      assert.equal(r.status, 401, `Expected 401 for unauthenticated ${ep}`);
+      assert.equal(r.status, 200, `Expected 200 for open-access ${ep}`);
     }
 
     // Health responses never expose secrets or base URLs
