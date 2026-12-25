@@ -1,4 +1,6 @@
 export const STORAGE_KEY = 'dellivery_operator_session';
+export const DEMO_SESSION_ID_KEY = 'dellivery_demo_session_id';
+export const DEMO_SESSION_ID_REGEX = /^[a-f0-9]{32,64}$/i;
 
 export const DEFAULT_SESSION = {
   operatorId: 'ops-local',
@@ -152,4 +154,100 @@ export function isStaleAuthResponse(error, currentApiKey) {
   const sentAuth = String(readHeader(error?.config?.headers, 'Authorization') || '').trim();
   const expectedAuth = currentApiKey ? `Bearer ${String(currentApiKey).trim()}` : '';
   return sentAuth !== expectedAuth;
+}
+
+/**
+ * Determines whether the app should route requests to the isolated /api/demo/* sandbox.
+ * Demo Mode is active whenever no production API key is stored in sessionStorage.
+ */
+export function isDemoModeActive(storage = globalThis.sessionStorage) {
+  const stored = readStoredSession(storage);
+  return !stored.apiKey;
+}
+
+/**
+ * Routes requests to /demo/* when in Hackathon Demo Mode unless explicitly bypassed
+ * (e.g., when verifying a real OPERATOR_API_KEY / EVALUATOR_API_KEY at /auth/session).
+ */
+export function resolveDemoRequestUrl(url, { isDemo = false, skipDemoPrefix = false } = {}) {
+  const raw = String(url || '');
+  if (!isDemo || skipDemoPrefix) return raw;
+  const normalized = raw.startsWith('/') ? raw : `/${raw}`;
+  if (normalized === '/demo' || normalized.startsWith('/demo/')) return normalized;
+  return `/demo${normalized}`;
+}
+
+/**
+ * Strips any authentication headers from outgoing demo requests so production
+ * credentials can never leak onto public sandbox endpoints.
+ */
+export function stripAuthHeaders(headers) {
+  if (!headers) return headers;
+  const names = ['Authorization', 'x-operator-id', 'x-operator-role', 'x-operator-key'];
+  for (const name of names) {
+    if (typeof headers.delete === 'function') {
+      headers.delete(name);
+    } else {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === name.toLowerCase()) {
+          delete headers[key];
+        }
+      }
+    }
+  }
+  return headers;
+}
+
+export function stripDemoSessionHeader(headers) {
+  if (!headers) return headers;
+  if (typeof headers.delete === 'function') {
+    headers.delete('X-Demo-Session-Id');
+  } else {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'x-demo-session-id') {
+        delete headers[key];
+      }
+    }
+  }
+  return headers;
+}
+
+export function generateDemoSessionId() {
+  const bytes = new Uint8Array(32);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure Web Crypto API is required to generate a demo session ID.');
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function isValidDemoSessionId(value) {
+  return typeof value === 'string' && DEMO_SESSION_ID_REGEX.test(value.trim());
+}
+
+export function getOrCreateDemoSessionId(storage = globalThis.sessionStorage) {
+  try {
+    const existing = storage?.getItem(DEMO_SESSION_ID_KEY);
+    if (isValidDemoSessionId(existing)) return existing.trim().toLowerCase();
+  } catch {
+    // ignore storage read error
+  }
+  const fresh = generateDemoSessionId();
+  try {
+    storage?.setItem(DEMO_SESSION_ID_KEY, fresh);
+  } catch {
+    // ignore storage write error
+  }
+  return fresh;
+}
+
+export function rotateDemoSessionId(storage = globalThis.sessionStorage) {
+  const fresh = generateDemoSessionId();
+  try {
+    storage?.setItem(DEMO_SESSION_ID_KEY, fresh);
+  } catch {
+    // ignore storage write error
+  }
+  return fresh;
 }

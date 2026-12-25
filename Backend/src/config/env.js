@@ -24,6 +24,10 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((val) => val === 'true'),
+  ENABLE_DEMO_MODE: z
+    .string()
+    .optional()
+    .transform((val) => val !== 'false'),
   OPERATOR_API_KEY: z.string().default(''),
   EVALUATOR_API_KEY: z.string().default(''),
   USD_TO_INR_RATE: z.coerce.number().positive().default(85),

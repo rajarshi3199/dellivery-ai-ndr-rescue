@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, MessageSquareText, RefreshCw } from 'lucide-react';
-import { getShipmentDetail, getShipmentTimeline, getTmsActions, reconcileTmsAction } from '../services/platformApi.js';
+import {
+  executeDemoShipmentAction,
+  getShipmentDetail,
+  getShipmentTimeline,
+  getTmsActions,
+  reconcileTmsAction,
+} from '../services/platformApi.js';
 import { extractApiError } from '../services/apiClient.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -10,11 +16,23 @@ import { formatIST, formatLanguageLabel, humanizeLabel } from '../utils/formatTi
 
 export default function ShipmentDetailPage() {
   const { awb } = useParams();
-  const { session } = useAuth();
+  const { session, isDemoMode } = useAuth();
   const [detail, setDetail] = useState(null);
   const [events, setEvents] = useState([]);
   const [actions, setActions] = useState([]);
   const [reconcilingId, setReconcilingId] = useState(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoDate, setDemoDate] = useState(() => {
+    const dt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    if (dt.getUTCDay() === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+    return dt.toISOString().slice(0, 10);
+  });
+  const [demoSlot, setDemoSlot] = useState('afternoon');
+  const [demoPincode, setDemoPincode] = useState('560001');
+  const [demoLine1, setDemoLine1] = useState('Synthetic Flat 101, Demo Avenue');
+  const [demoCity, setDemoCity] = useState('Bengaluru');
+  const [demoRtoReason, setDemoRtoReason] = useState('Customer declined delivery');
+  const [demoStatus, setDemoStatus] = useState('REATTEMPT_SCHEDULED');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState('');
@@ -55,6 +73,21 @@ export default function ShipmentDetailPage() {
       setError(extractApiError(err));
     } finally {
       setReconcilingId(null);
+    }
+  };
+
+  const handleDemoAction = async (actionType, payload, successMsg) => {
+    setDemoBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      await executeDemoShipmentAction(awb, actionType, payload);
+      setNotice(successMsg);
+      await load({ refresh: false });
+    } catch (err) {
+      setError(extractApiError(err));
+    } finally {
+      setDemoBusy(false);
     }
   };
 
@@ -151,6 +184,153 @@ export default function ShipmentDetailPage() {
           </dl>
         </section>
       ) : null}
+
+      {isDemoMode && summary && (
+        <section className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-indigo-950">Interactive Mock TMS Workflows (Demo Sandbox)</h3>
+              <p className="text-xs text-indigo-800/80">
+                Safely test reattempt, address validation (try 999999 to trigger rejection), prepaid switch, RTO, opt-out, and status changes. Zero production writes.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {/* Reattempt */}
+            <div className="rounded-lg border border-indigo-100 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-semibold text-slate-800">Schedule Reattempt</p>
+              <div className="flex gap-2">
+                <input
+                  type="date"
+                  value={demoDate}
+                  onChange={(e) => setDemoDate(e.target.value)}
+                  className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                />
+                <select
+                  value={demoSlot}
+                  onChange={(e) => setDemoSlot(e.target.value)}
+                  className="rounded border border-slate-300 px-2 py-1 text-xs"
+                >
+                  <option value="morning">Morning</option>
+                  <option value="afternoon">Afternoon</option>
+                  <option value="evening">Evening</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={() =>
+                  handleDemoAction('reattempt', { date: demoDate, slot: demoSlot }, `Mock reattempt scheduled for ${demoDate} (${demoSlot}).`)
+                }
+                className="w-full rounded bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                Schedule Reattempt
+              </button>
+            </div>
+
+            {/* Address update */}
+            <div className="rounded-lg border border-indigo-100 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-semibold text-slate-800">Update Address (Mock Pincode Check)</p>
+              <input
+                type="text"
+                value={demoLine1}
+                onChange={(e) => setDemoLine1(e.target.value)}
+                placeholder="Address line 1"
+                className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={demoCity}
+                  onChange={(e) => setDemoCity(e.target.value)}
+                  placeholder="City"
+                  className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                />
+                <input
+                  type="text"
+                  value={demoPincode}
+                  onChange={(e) => setDemoPincode(e.target.value)}
+                  placeholder="Pincode"
+                  className="w-24 rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={() =>
+                  handleDemoAction(
+                    'address_update',
+                    { line1: demoLine1, city: demoCity, pincode: demoPincode },
+                    `Mock address updated to pincode ${demoPincode}.`
+                  )
+                }
+                className="w-full rounded bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                Validate &amp; Update Address
+              </button>
+            </div>
+
+            {/* Status / Prepaid / RTO / Opt-Out */}
+            <div className="rounded-lg border border-indigo-100 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-semibold text-slate-800">Payment, RTO, Opt-Out &amp; Status</p>
+              <div className="flex gap-2">
+                <select
+                  value={demoStatus}
+                  onChange={(e) => setDemoStatus(e.target.value)}
+                  className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                >
+                  <option value="open">Open</option>
+                  <option value="ndr">NDR</option>
+                  <option value="REATTEMPT_SCHEDULED">Reattempt Scheduled</option>
+                  <option value="RTO">RTO</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  onClick={() => handleDemoAction('status_change', { status: demoStatus }, `Demo status changed to ${demoStatus}.`)}
+                  className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Set
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  onClick={() => handleDemoAction('prepaid', { mode: 'prepaid' }, 'Mock payment mode switched to Prepaid (mock link generated).')}
+                  className="flex-1 rounded border border-teal-300 bg-teal-50 px-2 py-1.5 text-[11px] font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+                >
+                  Switch Prepaid
+                </button>
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  onClick={() => handleDemoAction('rto', { reason: demoRtoReason }, 'Mock RTO confirmed in sandbox TMS.')}
+                  className="flex-1 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  Confirm RTO
+                </button>
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  onClick={() => handleDemoAction('opt_out', {}, 'Customer opted out (STOP) in demo sandbox.')}
+                  className="flex-1 rounded border border-rose-300 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  Opt-Out
+                </button>
+              </div>
+              <input
+                type="text"
+                value={demoRtoReason}
+                onChange={(e) => setDemoRtoReason(e.target.value)}
+                placeholder="RTO reason"
+                className="w-full rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600"
+              />
+            </div>
+          </div>
+        </section>
+      )}
 
       {actions.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">

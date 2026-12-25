@@ -42,8 +42,8 @@ export default function OperatorAuthModal() {
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Operator Session</h2>
-              <p className="text-xs text-slate-500">Stored in browser session only — never hardcoded.</p>
+              <h2 className="text-base font-semibold text-slate-900">Live Production Session</h2>
+              <p className="text-xs text-slate-500">Optional — only needed to access real production data. Clear to use Demo Mode.</p>
             </div>
           </div>
           <button
@@ -114,7 +114,7 @@ export default function OperatorAuthModal() {
               }}
               className="text-xs font-medium text-slate-500 hover:text-slate-700 disabled:opacity-50"
             >
-              Clear Session
+              Use Demo Mode (No Key)
             </button>
             <button
               type="submit"

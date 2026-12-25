@@ -8,6 +8,7 @@ import {
   isStaleAuthResponse,
   readStoredSession,
   removeStoredSession,
+  rotateDemoSessionId,
   sessionsMatch,
   writeStoredSession,
 } from '../utils/authSession.js';
@@ -18,6 +19,7 @@ export function AuthProvider({ children }) {
   const [session, setSession] = useState(readStoredSession);
   const [authVersion, setAuthVersion] = useState(0);
   const [verifying, setVerifying] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -25,6 +27,9 @@ export function AuthProvider({ children }) {
   const verifySeqRef = useRef(0);
   // Kept synchronously in sync with session mutations to ignore stale pre-login 401 errors.
   const currentApiKeyRef = useRef(session.apiKey);
+
+  // Public Hackathon Demo Mode is active whenever no production API key is stored.
+  const isDemoMode = !session.apiKey;
 
   const commitSession = useCallback((next, { bumpVersion = false } = {}) => {
     currentApiKeyRef.current = next.apiKey || '';
@@ -44,8 +49,10 @@ export function AuthProvider({ children }) {
       const seq = ++verifySeqRef.current;
       setVerifying(true);
       try {
+        // Always bypass demo prefix so production keys verify against real /api/auth/session.
         const res = await apiClient.get('/auth/session', {
           headers: buildAuthHeaders(candidate),
+          _skipDemoPrefix: true,
         });
         if (seq !== verifySeqRef.current) {
           return { ok: false, stale: true };
@@ -56,8 +63,6 @@ export function AuthProvider({ children }) {
         }
         const verified = buildVerifiedSession(candidate, serverSession);
         if (isMountCheck) {
-          // Avoid remounting the active page on refresh when the restored session matches server truth.
-          // If the server changed role/isEvaluator/readOnly (e.g. tampered storage), enforce & reload.
           if (!sessionsMatch(candidate, verified)) {
             commitSession(verified, { bumpVersion: true });
           }
@@ -71,10 +76,9 @@ export function AuthProvider({ children }) {
         }
         const status = err?.response?.status;
         if (isMountCheck) {
-          // Clear expired/revoked keys on mount refresh, but preserve stored session on transient 5xx/cold-start errors.
           if (status === 401) {
             commitSession({ ...DEFAULT_SESSION }, { bumpVersion: true });
-            setAuthError('Your saved session is no longer valid. Please sign in again.');
+            setAuthError('Your saved production session is no longer valid. Returned to Hackathon Demo Mode.');
             setAuthModalOpen(true);
           }
           return { ok: false, error: extractApiError(err) };
@@ -93,7 +97,8 @@ export function AuthProvider({ children }) {
     [commitSession]
   );
 
-  // Restore and verify stored session on initial mount (browser refresh).
+  // Restore and verify stored production session on initial mount (browser refresh).
+  // When no key is stored, Hackathon Demo Mode starts immediately without requiring login.
   useEffect(() => {
     const stored = readStoredSession();
     if (stored.apiKey) {
@@ -103,8 +108,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   /**
-   * Verifies credentials against GET /api/auth/session BEFORE persisting,
-   * updating React state, closing the modal, or triggering dashboard reload.
+   * Verifies credentials against real GET /api/auth/session BEFORE persisting,
+   * updating React state, switching out of Demo Mode, closing the modal, or reloading.
    */
   const saveSession = useCallback(
     async (next) => {
@@ -129,7 +134,25 @@ export function AuthProvider({ children }) {
     commitSession({ ...DEFAULT_SESSION }, { bumpVersion: true });
   }, [commitSession]);
 
+  const resetDemo = useCallback(async () => {
+    if (!isDemoMode) return;
+    setResettingDemo(true);
+    try {
+      await apiClient.post('/demo/reset', {}, { _skipDemoPrefix: true, _attachDemoSession: true });
+      setAuthVersion((v) => v + 1);
+    } catch (err) {
+      if (err?.response?.status === 410) {
+        rotateDemoSessionId();
+        setAuthVersion((v) => v + 1);
+      }
+    } finally {
+      setResettingDemo(false);
+    }
+  }, [isDemoMode]);
+
   const promptSignIn = useCallback((message = '', error = null) => {
+    // Never pop up a login modal while the evaluator is in public Hackathon Demo Mode.
+    if (!currentApiKeyRef.current) return;
     if (error && isStaleAuthResponse(error, currentApiKeyRef.current)) {
       return;
     }
@@ -141,8 +164,11 @@ export function AuthProvider({ children }) {
     <AuthContext.Provider
       value={{
         session,
+        isDemoMode,
         authVersion,
         verifying,
+        resettingDemo,
+        resetDemo,
         saveSession,
         clearApiKey,
         authModalOpen,

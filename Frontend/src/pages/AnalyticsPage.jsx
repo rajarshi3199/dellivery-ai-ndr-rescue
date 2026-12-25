@@ -6,18 +6,20 @@ import {
   getFailureReasonMetrics,
   getLanguageMetrics,
   getOverviewMetrics,
+  getVoiceCallStats,
 } from '../services/platformApi.js';
 import { extractApiError } from '../services/apiClient.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatIST, formatLanguageLabel, formatUTC, humanizeLabel } from '../utils/formatTime.js';
 
 export default function AnalyticsPage() {
-  const { promptSignIn } = useAuth();
+  const { promptSignIn, isDemoMode } = useAuth();
   const [includeEval, setIncludeEval] = useState(false);
   const [overview, setOverview] = useState(null);
   const [reasons, setReasons] = useState([]);
   const [languages, setLanguages] = useState([]);
   const [trends, setTrends] = useState([]);
+  const [voiceStats, setVoiceStats] = useState(null);
   const [evalSummary, setEvalSummary] = useState(null);
   const [evalError, setEvalError] = useState('');
   const [evalLoading, setEvalLoading] = useState(true);
@@ -45,16 +47,18 @@ export default function AnalyticsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, fr, lg, tr] = await Promise.all([
+      const [ov, fr, lg, tr, vc] = await Promise.all([
         getOverviewMetrics({ includeEval }),
         getFailureReasonMetrics({ includeEval }),
         getLanguageMetrics({ includeEval }),
         getDailyTrendsMetrics({ days: 14, includeEval }),
+        isDemoMode ? getVoiceCallStats() : Promise.resolve(null),
       ]);
       setOverview(ov);
       setReasons(fr.data || []);
       setLanguages(lg.data || []);
       setTrends(tr.data || []);
+      setVoiceStats(vc?.stats || null);
       setError('');
     } catch (err) {
       if (err?.response?.status === 401) promptSignIn('Sign in to view analytics.', err);
@@ -62,7 +66,7 @@ export default function AnalyticsPage() {
     } finally {
       setLoading(false);
     }
-  }, [includeEval, promptSignIn]);
+  }, [includeEval, isDemoMode, promptSignIn]);
 
   useEffect(() => {
     load();
@@ -148,6 +152,33 @@ export default function AnalyticsPage() {
             <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
               {overview.metrics.rescuePercentage}%
             </p>
+          </div>
+        </section>
+      )}
+
+      {isDemoMode && voiceStats && (
+        <section className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-indigo-950">Demo Sandbox Voice Call Metrics (Mock Provider)</h2>
+              <p className="text-xs text-indigo-800/80">
+                Updates live as you simulate outbound calls in the Voice Calls tab. Zero real telephony calls are made.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-5">
+            {[
+              { label: 'Total Calls', value: voiceStats.totalCalls ?? 0 },
+              { label: 'Answered', value: voiceStats.answeredCalls ?? 0 },
+              { label: 'Completed', value: voiceStats.completedCalls ?? 0 },
+              { label: 'Missed / Busy', value: voiceStats.missedCalls ?? 0 },
+              { label: 'Success Rate', value: `${voiceStats.callSuccessRate ?? 0}%` },
+            ].map((item) => (
+              <div key={item.label} className="rounded-lg border border-indigo-100 bg-white p-3">
+                <p className="text-[11px] font-medium text-slate-500">{item.label}</p>
+                <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{item.value}</p>
+              </div>
+            ))}
           </div>
         </section>
       )}

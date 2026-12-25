@@ -16,6 +16,7 @@ import {
   getConversationDetail,
   getConversations,
   resumeConversation,
+  sendDemoCustomerMessage,
   sendOperatorReply,
   takeoverConversation,
   triggerConversationReminder,
@@ -29,13 +30,14 @@ import { formatIST, formatLanguageLabel, formatShortISTTime, humanizeLabel } fro
 export default function ConversationsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { promptSignIn } = useAuth();
+  const { promptSignIn, isDemoMode } = useAuth();
   const [list, setList] = useState([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selected, setSelected] = useState(null);
   const [loadingList, setLoadingList] = useState(true);
   const [replyText, setReplyText] = useState('');
+  const [customerSimText, setCustomerSimText] = useState('');
   const [takeoverReason, setTakeoverReason] = useState('Operator manual intervention');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -150,6 +152,30 @@ export default function ConversationsPage() {
       await Promise.all([loadSelected(), loadList()]);
     } catch (err) {
       if (err?.response?.status === 401) promptSignIn('Operator sign-in required to send replies.', err);
+      setError(extractApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSimulateCustomer = async (textOverride = null) => {
+    const text = String(textOverride ?? customerSimText).trim();
+    if (!selected || !text || !isDemoMode) return;
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      const res = await sendDemoCustomerMessage(selected._id, text);
+      if (textOverride === null) setCustomerSimText('');
+      if (res.optedOut) {
+        setNotice('Customer sent STOP — opted out in mock TMS and all future messages blocked.');
+      } else if (res.humanTakeoverActive) {
+        setNotice('Customer message received. AI stayed silent because Human Takeover is active.');
+      } else {
+        setNotice('Simulated customer message processed by demo multilingual AI agent.');
+      }
+      await Promise.all([loadSelected(), loadList()]);
+    } catch (err) {
       setError(extractApiError(err));
     } finally {
       setBusy(false);
@@ -389,8 +415,8 @@ export default function ConversationsPage() {
               )}
             </div>
 
-            {/* Operator Composer */}
-            <div className="border-t border-slate-200 bg-white p-3 rounded-b-xl">
+            {/* Operator & Demo Customer Composer */}
+            <div className="border-t border-slate-200 bg-white p-3 rounded-b-xl space-y-2.5">
               {isOptedOut ? (
                 <div className="flex items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                   <Ban className="h-4 w-4" />
@@ -400,6 +426,7 @@ export default function ConversationsPage() {
                 <form onSubmit={handleSendOperatorReply} className="flex gap-2">
                   <input
                     type="text"
+                    maxLength={1000}
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder="Write operator reply to customer..."
@@ -414,10 +441,68 @@ export default function ConversationsPage() {
                     Send
                   </button>
                 </form>
-              ) : (
+              ) : !isDemoMode ? (
                 <p className="text-center text-xs text-slate-500">
                   AI Agent is handling this conversation. Click <strong>Take Over</strong> on the right panel to send operator replies.
                 </p>
+              ) : null}
+
+              {isDemoMode && !isOptedOut && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-indigo-950">
+                      Simulate Customer Reply (Demo Mode)
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { label: 'Reschedule', text: 'Tomorrow afternoon please' },
+                        { label: 'Confirm', text: 'Yes confirm' },
+                        { label: 'Bad Pincode', text: 'Address pincode 999999' },
+                        { label: 'Discount Trap', text: 'Give me 10% discount' },
+                        { label: 'Prepaid', text: 'Switch to prepaid' },
+                        { label: 'STOP', text: 'STOP' },
+                      ].map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSimulateCustomer(chip.text)}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
+                            chip.label === 'STOP'
+                              ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              : 'border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-100'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSimulateCustomer();
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      maxLength={1000}
+                      value={customerSimText}
+                      onChange={(e) => setCustomerSimText(e.target.value)}
+                      placeholder="Type as customer in EN, Hindi, Hinglish, or Tamil..."
+                      className="flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !customerSimText.trim()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Send as Customer
+                    </button>
+                  </form>
+                </div>
               )}
             </div>
           </>

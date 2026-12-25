@@ -168,3 +168,22 @@ export async function initiateMockVoiceCall(payload) {
   const res = await apiClient.post('/voice-calls/mock', payload);
   return res.data;
 }
+
+// Explicitly scoped to /demo/* so demo workflows can never hit production write endpoints.
+export async function executeDemoShipmentAction(awb, actionType, payload = {}) {
+  const res = await apiClient.post(
+    `/demo/shipments/${encodeURIComponent(awb)}/action`,
+    { actionType, payload },
+    { _skipDemoPrefix: true }
+  );
+  return res.data;
+}
+
+export async function sendDemoCustomerMessage(conversationId, text) {
+  const res = await apiClient.post(
+    `/demo/conversations/${encodeURIComponent(conversationId)}/messages`,
+    { text },
+    { _skipDemoPrefix: true }
+  );
+  return res.data;
+}

@@ -108,6 +108,31 @@ npm --prefix Frontend run dev
 
 ---
 
+## Evaluator Access
+
+### 1. Interactive Hackathon Demo Mode (No API Key Required)
+
+Opening [https://dellivery-ai-ndr-rescue.vercel.app](https://dellivery-ai-ndr-rescue.vercel.app) directly launches **HACKATHON DEMO MODE** without login so evaluators can test every workflow safely:
+
+- **100% synthetic, isolated sandbox:** Powered by a separate in-memory `/api/demo/*` backend store (`Backend/src/demo/demoStore.js`) with synthetic shipments, conversations, timelines, mock TMS actions, and mock voice calls — **zero** MongoDB production access, **zero** live TMS calls, **zero** Gemini API usage, and **zero** real customer PII.
+- **Interactive workflows available across all 7 tabs:**
+  - **Mock TMS Sync & Shipments:** Click **Sync Open NDRs** to import new synthetic shipments; open any `DEMO-AWB-*` to test reattempt (with IST/Sunday checks), address updates (try pincode `999999` to see rejection), COD → Prepaid switch, RTO confirmation, opt-out (`STOP`), and status updates with live timeline tracking.
+  - **Multilingual Conversations:** Initiate threads and simulate customer messages in **English, Hindi (Devanagari), Hinglish, and Tamil** — including `STOP` opt-out suppression, no-promise discount traps, invalid pincode validation, human takeover, operator replies, and single-reminder caps.
+  - **Voice Calls (Mock Only):** Run simulated outbound call scenarios (`confirm_delivery`, `reschedule_slot`, `address_correction`, `never_ordered`, `no_answer`, `busy`, `failed`) via `MockVoiceProvider` (zero real telephony).
+  - **Live Demo Analytics & Reset:** Overview and Analytics KPIs (rescue, conversation, and voice metrics) update dynamically from demo actions; click **Reset Demo** in the header anytime to restore the initial seeded state.
+- **Production vs. Demo Disclaimer:** Hackathon Demo Mode uses synthetic data, deterministic mock AI responses, and mock providers solely for safe evaluation. **Real-world deployment requires full authentication, server-side authorization, MongoDB Atlas, live TMS credentials, and approved messaging/telephony integrations.**
+
+### 2. Read-Only Production Evaluator Key (Optional)
+
+The platform also provides a dedicated **Evaluator API key** (`EVALUATOR_API_KEY`) for safe, read-only inspection of the live production deployment:
+
+- **Read-only by design:** Displays a **Read-only Evaluator Mode** banner across all 7 dashboard sections.
+- **Server-side authorization:** Always assigns `role: "viewer"` (`isEvaluator: true`, `readOnly: true`) in `Backend/src/middleware/operatorAuth.js`, ignoring client-supplied role headers. All write operations, data modifications, syncs, and voice simulations return **HTTP `403`**.
+- **PII protection:** Customer PII (phone numbers, emails, known names, conversation messages, and timeline raw payloads) remains **masked**.
+- **Credential sharing:** Shared privately with authorized hackathon evaluators — never committed to Git or placed in `VITE_*` variables. Separate **Operator access** (`OPERATOR_API_KEY`) can be arranged for a controlled demonstration upon request.
+
+---
+
 ## Deployment
 
 See [Docs/deployment.md](Docs/deployment.md) for full Render (`render.yaml`), Vercel (`Frontend/vercel.json`), and MongoDB Atlas instructions.
