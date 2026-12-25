@@ -10,7 +10,7 @@ import {
   extractOccurredAt,
   extractStatusFromRecord,
 } from '../integrations/tms/tmsResponseAdapter.js';
-import { classifyAxiosError } from '../integrations/tms/tmsErrors.js';
+import { classifyAxiosError, TmsConflictError } from '../integrations/tms/tmsErrors.js';
 import { logger } from '../config/logger.js';
 import { recordTimelineEvent, TIMELINE_EVENTS } from './timelineService.js';
 import { parseExplicitLanguage } from '../agents/policyGuardrails.js';
@@ -106,6 +106,339 @@ export class NdrPollingService {
   }
 
   /**
+   * Persists a single page using batched MongoDB lookups + unordered bulkWrites
+   * (~3 round-trips per 50-record page instead of ~150 sequential calls).
+   * Preserves exact mutually-exclusive counters: inserted + updated + skipped + failed === fetched.
+   */
+  async _persistPageRecords({ items, status, page, httpStatus, now, stats }) {
+    const canBulk =
+      typeof this.shipmentModel.find === 'function' &&
+      typeof this.shipmentModel.bulkWrite === 'function' &&
+      typeof this.eventModel.bulkWrite === 'function';
+
+    if (!canBulk) {
+      await this._persistPageRecordsSequential({ items, status, page, httpStatus, now, stats });
+      return;
+    }
+
+    const prepared = [];
+    for (const item of items) {
+      const awb = extractAwbFromRecord(item);
+      if (!awb) {
+        stats.recordsWithoutAwb += 1;
+        stats.failed += 1;
+        this.log.warn(
+          { page, status, itemKeys: item && typeof item === 'object' ? Object.keys(item) : [] },
+          'Skipping NDR record without identifiable awb field'
+        );
+        continue;
+      }
+      prepared.push({
+        item,
+        awb,
+        dedupeKey: extractNdrEventId(item, awb),
+        occurredAt: extractOccurredAt(item),
+        itemStatus: extractStatusFromRecord(item),
+        explicitLang: parseExplicitLanguage(item?.customer?.preferred_language),
+      });
+    }
+
+    if (prepared.length === 0) return;
+
+    const uniqueAwbs = Array.from(new Set(prepared.map((p) => p.awb)));
+    const priorDocs = await this.shipmentModel
+      .find({ awb: { $in: uniqueAwbs } })
+      .select('awb latestNdrId preferredLanguage ndrStatus syncMetadata.lastPollPage')
+      .lean();
+    const priorShipMap = new Map(priorDocs.map((d) => [d.awb, d]));
+
+    // 1. Batch-insert append-only NDR timeline events (deduped by dedupeKey)
+    const uniqueEventEntries = [];
+    const seenEventKeys = new Set();
+    let intraPageEventDupes = 0;
+    for (const p of prepared) {
+      if (seenEventKeys.has(p.dedupeKey)) {
+        intraPageEventDupes += 1;
+        continue;
+      }
+      seenEventKeys.add(p.dedupeKey);
+      uniqueEventEntries.push(p);
+    }
+
+    const eventOps = uniqueEventEntries.map((p) => ({
+      updateOne: {
+        filter: { dedupeKey: p.dedupeKey },
+        update: {
+          $setOnInsert: {
+            dedupeKey: p.dedupeKey,
+            awb: p.awb,
+            source: 'tms_ndr_poll',
+            actor: 'tms',
+            eventType: TIMELINE_EVENTS.NDR_EVENT_RECEIVED,
+            status: p.itemStatus || status,
+            occurredAt: p.occurredAt || now,
+            conversationId: null,
+            tmsActionId: null,
+            details: {
+              ndrId: p.dedupeKey,
+              reasonCode: p.item?.reason_code || null,
+              attemptNo: p.item?.attempt_no ?? null,
+              paymentMode: p.item?.payment_mode || null,
+              codAmount: p.item?.cod_amount ?? null,
+              city: p.item?.address?.city || null,
+              pincode: p.item?.address?.pincode || null,
+              pollPage: page,
+            },
+            rawPayload: p.item,
+          },
+        },
+        upsert: true,
+      },
+    }));
+
+    const insertedEventKeys = new Set();
+    const failedEventIndices = new Set();
+    if (eventOps.length > 0) {
+      try {
+        const evBulkRes = await this.eventModel.bulkWrite(eventOps, { ordered: false });
+        for (const idxKey of Object.keys(evBulkRes.upsertedIds || {})) {
+          const entry = uniqueEventEntries[Number(idxKey)];
+          if (entry) insertedEventKeys.add(entry.dedupeKey);
+        }
+      } catch (err) {
+        const upsertedIds = err?.result?.upsertedIds || err?.result?.result?.upsertedIds || {};
+        for (const idxKey of Object.keys(upsertedIds)) {
+          const entry = uniqueEventEntries[Number(idxKey)];
+          if (entry) insertedEventKeys.add(entry.dedupeKey);
+        }
+        const writeErrors = err?.writeErrors || [];
+        if (writeErrors.length === 0) {
+          throw err;
+        }
+        for (const we of writeErrors) {
+          if (we?.code !== 11000) {
+            failedEventIndices.add(we.index);
+            const bad = uniqueEventEntries[we.index];
+            this.log.error(
+              { awb: bad?.awb, page, err: we.errmsg || we.message },
+              'Failed to persist NDR timeline event during bulk sync'
+            );
+          }
+        }
+      }
+    }
+
+    // Track event counts cleanly
+    const failedEventKeys = new Set(
+      Array.from(failedEventIndices).map((i) => uniqueEventEntries[i]?.dedupeKey).filter(Boolean)
+    );
+    stats.recordsUpserted += insertedEventKeys.size;
+    stats.duplicatesSkipped +=
+      intraPageEventDupes + (uniqueEventEntries.length - insertedEventKeys.size - failedEventKeys.size);
+
+    // 2. Batch-upsert shipments (keep latest occurrence per AWB in-page; count intra-page dupes as skipped)
+    const latestByAwb = new Map();
+    const intraPageShipDupes = [];
+    for (const p of prepared) {
+      if (failedEventKeys.has(p.dedupeKey)) {
+        stats.failed += 1;
+        continue;
+      }
+      if (latestByAwb.has(p.awb)) {
+        intraPageShipDupes.push(p.awb);
+      }
+      latestByAwb.set(p.awb, p);
+    }
+    stats.skipped += intraPageShipDupes.length;
+
+    const shipEntries = Array.from(latestByAwb.values());
+    const shipOps = shipEntries.map((p) => {
+      const shipSetFields = {
+        ndrStatus: status,
+        latestNdrId: p.dedupeKey,
+        lastSyncedAt: now,
+        rawSnapshot: p.item,
+        'syncMetadata.source': 'tms_ndr_poll',
+        'syncMetadata.lastPollPage': page,
+        'syncMetadata.lastHttpStatus': httpStatus,
+      };
+      if (p.explicitLang) {
+        shipSetFields.preferredLanguage = p.explicitLang;
+      }
+      return {
+        updateOne: {
+          filter: { awb: p.awb },
+          update: {
+            $set: shipSetFields,
+            $setOnInsert: {
+              awb: p.awb,
+              status: p.itemStatus,
+            },
+          },
+          upsert: true,
+        },
+      };
+    });
+
+    const upsertedShipIndices = new Set();
+    const failedShipIndices = new Set();
+    if (shipOps.length > 0) {
+      try {
+        const shipBulkRes = await this.shipmentModel.bulkWrite(shipOps, { ordered: false });
+        for (const idxKey of Object.keys(shipBulkRes.upsertedIds || {})) {
+          upsertedShipIndices.add(Number(idxKey));
+        }
+      } catch (err) {
+        const upsertedIds = err?.result?.upsertedIds || err?.result?.result?.upsertedIds || {};
+        for (const idxKey of Object.keys(upsertedIds)) {
+          upsertedShipIndices.add(Number(idxKey));
+        }
+        const writeErrors = err?.writeErrors || [];
+        if (writeErrors.length === 0) {
+          throw err;
+        }
+        for (const we of writeErrors) {
+          failedShipIndices.add(we.index);
+          const bad = shipEntries[we.index];
+          this.log.error(
+            { awb: bad?.awb, page, err: we.errmsg || we.message },
+            'Failed to persist NDR shipment during bulk sync'
+          );
+        }
+      }
+    }
+
+    for (let i = 0; i < shipEntries.length; i += 1) {
+      if (failedShipIndices.has(i)) {
+        stats.failed += 1;
+        continue;
+      }
+      const p = shipEntries[i];
+      const priorShip = priorShipMap.get(p.awb);
+      if (upsertedShipIndices.has(i) || !priorShip) {
+        stats.inserted += 1;
+      } else {
+        const dataChanged =
+          insertedEventKeys.has(p.dedupeKey) ||
+          priorShip.latestNdrId !== p.dedupeKey ||
+          priorShip.ndrStatus !== status ||
+          (p.explicitLang && priorShip.preferredLanguage !== p.explicitLang);
+
+        if (dataChanged) {
+          stats.updated += 1;
+        } else {
+          stats.skipped += 1;
+        }
+      }
+    }
+  }
+
+  async _persistPageRecordsSequential({ items, status, page, httpStatus, now, stats }) {
+    for (const item of items) {
+      const awb = extractAwbFromRecord(item);
+      if (!awb) {
+        stats.recordsWithoutAwb += 1;
+        stats.failed += 1;
+        this.log.warn(
+          { page, status, itemKeys: item && typeof item === 'object' ? Object.keys(item) : [] },
+          'Skipping NDR record without identifiable awb field'
+        );
+        continue;
+      }
+
+      try {
+        const dedupeKey = extractNdrEventId(item, awb);
+        const occurredAt = extractOccurredAt(item);
+        const itemStatus = extractStatusFromRecord(item);
+
+        const eventRes = await recordTimelineEvent(
+          {
+            dedupeKey,
+            awb,
+            source: 'tms_ndr_poll',
+            actor: 'tms',
+            eventType: TIMELINE_EVENTS.NDR_EVENT_RECEIVED,
+            status: itemStatus || status,
+            occurredAt: occurredAt || now,
+            details: {
+              ndrId: dedupeKey,
+              reasonCode: item?.reason_code || null,
+              attemptNo: item?.attempt_no ?? null,
+              paymentMode: item?.payment_mode || null,
+              codAmount: item?.cod_amount ?? null,
+              city: item?.address?.city || null,
+              pincode: item?.address?.pincode || null,
+              pollPage: page,
+            },
+            rawPayload: item,
+            preserveRaw: true,
+          },
+          { eventModel: this.eventModel, log: this.log }
+        );
+
+        const explicitLang = parseExplicitLanguage(item?.customer?.preferred_language);
+        const shipSetFields = {
+          ndrStatus: status,
+          latestNdrId: dedupeKey,
+          lastSyncedAt: now,
+          rawSnapshot: item,
+          'syncMetadata.source': 'tms_ndr_poll',
+          'syncMetadata.lastPollPage': page,
+          'syncMetadata.lastHttpStatus': httpStatus,
+        };
+        if (explicitLang) {
+          shipSetFields.preferredLanguage = explicitLang;
+        }
+
+        const priorShip = await this.shipmentModel
+          .findOne({ awb })
+          .select('latestNdrId preferredLanguage ndrStatus syncMetadata.lastPollPage')
+          .lean();
+
+        const shipRes = await this.shipmentModel.updateOne(
+          { awb },
+          {
+            $set: shipSetFields,
+            $setOnInsert: {
+              awb,
+              status: itemStatus,
+            },
+          },
+          { upsert: true }
+        );
+
+        if (eventRes?.inserted) {
+          stats.recordsUpserted += 1;
+        } else {
+          stats.duplicatesSkipped += 1;
+        }
+
+        if (shipRes.upsertedCount > 0 || !priorShip) {
+          stats.inserted += 1;
+        } else {
+          const dataChanged =
+            Boolean(eventRes?.inserted) ||
+            priorShip.latestNdrId !== dedupeKey ||
+            priorShip.ndrStatus !== status ||
+            (explicitLang && priorShip.preferredLanguage !== explicitLang);
+
+          if (dataChanged) {
+            stats.updated += 1;
+          } else {
+            stats.skipped += 1;
+          }
+        }
+      } catch (recordErr) {
+        stats.failed += 1;
+        this.log.error(
+          { awb, page, err: recordErr.message },
+          'Failed to persist individual NDR record during sync'
+        );
+      }
+    }
+  }
+
+  /**
    * Polls GET /v1/ndr across pages (per_page=50).
    * Persists each page incrementally and checkpoints PollState after every page
    * so temporary failures or restarts never lose previously synced records.
@@ -115,8 +448,13 @@ export class NdrPollingService {
     startPage = null,
     resume = true,
     maxPages = null,
+    _internalFromBackground = false,
   } = {}) {
     const stateKey = `ndr:${status}`;
+    if (!_internalFromBackground && this.activeJobs.has(stateKey)) {
+      throw new TmsConflictError(`A TMS sync for "${status}" NDRs is already running.`);
+    }
+
     const existingState = await this.pollStateModel.findOne({ key: stateKey });
     const pageCap = maxPages !== null ? Math.max(1, Number(maxPages)) : this.maxPagesPerRun;
 
@@ -208,110 +546,14 @@ export class NdrPollingService {
         stats.fetched += items.length;
 
         const now = new Date();
-        for (const item of items) {
-          const awb = extractAwbFromRecord(item);
-          if (!awb) {
-            stats.recordsWithoutAwb += 1;
-            stats.failed += 1;
-            this.log.warn(
-              { page, status, itemKeys: item && typeof item === 'object' ? Object.keys(item) : [] },
-              'Skipping NDR record without identifiable awb field'
-            );
-            continue;
-          }
-
-          try {
-            const dedupeKey = extractNdrEventId(item, awb);
-            const occurredAt = extractOccurredAt(item);
-            const itemStatus = extractStatusFromRecord(item);
-
-            const eventRes = await recordTimelineEvent(
-              {
-                dedupeKey,
-                awb,
-                source: 'tms_ndr_poll',
-                actor: 'tms',
-                eventType: TIMELINE_EVENTS.NDR_EVENT_RECEIVED,
-                status: itemStatus || status,
-                occurredAt: occurredAt || now,
-                details: {
-                  ndrId: dedupeKey,
-                  reasonCode: item?.reason_code || null,
-                  attemptNo: item?.attempt_no ?? null,
-                  paymentMode: item?.payment_mode || null,
-                  codAmount: item?.cod_amount ?? null,
-                  city: item?.address?.city || null,
-                  pincode: item?.address?.pincode || null,
-                  pollPage: page,
-                },
-                rawPayload: item,
-                preserveRaw: true,
-              },
-              { eventModel: this.eventModel, log: this.log }
-            );
-
-            const explicitLang = parseExplicitLanguage(item?.customer?.preferred_language);
-            const shipSetFields = {
-              ndrStatus: status,
-              latestNdrId: dedupeKey,
-              lastSyncedAt: now,
-              rawSnapshot: item,
-              'syncMetadata.source': 'tms_ndr_poll',
-              'syncMetadata.lastPollPage': page,
-              'syncMetadata.lastHttpStatus': response.status,
-            };
-            if (explicitLang) {
-              shipSetFields.preferredLanguage = explicitLang;
-            }
-
-            // Check prior shipment fields so unchanged re-polls count as SKIPPED, not UPDATED
-            const priorShip = await this.shipmentModel
-              .findOne({ awb })
-              .select('latestNdrId preferredLanguage ndrStatus syncMetadata.lastPollPage')
-              .lean();
-
-            const shipRes = await this.shipmentModel.updateOne(
-              { awb },
-              {
-                $set: shipSetFields,
-                $setOnInsert: {
-                  awb,
-                  status: itemStatus,
-                },
-              },
-              { upsert: true }
-            );
-
-            if (eventRes?.inserted) {
-              stats.recordsUpserted += 1;
-            } else {
-              stats.duplicatesSkipped += 1;
-            }
-
-            // Mutually exclusive buckets so: inserted + updated + skipped + failed === fetched
-            if (shipRes.upsertedCount > 0 || !priorShip) {
-              stats.inserted += 1;
-            } else {
-              const dataChanged =
-                Boolean(eventRes?.inserted) ||
-                priorShip.latestNdrId !== dedupeKey ||
-                priorShip.ndrStatus !== status ||
-                (explicitLang && priorShip.preferredLanguage !== explicitLang);
-
-              if (dataChanged) {
-                stats.updated += 1;
-              } else {
-                stats.skipped += 1;
-              }
-            }
-          } catch (recordErr) {
-            stats.failed += 1;
-            this.log.error(
-              { awb, page, err: recordErr.message },
-              'Failed to persist individual NDR record during sync'
-            );
-          }
-        }
+        await this._persistPageRecords({
+          items,
+          status,
+          page,
+          httpStatus: response.status,
+          now,
+          stats,
+        });
 
         if (!hasMore || items.length === 0) {
           reachedEnd = true;
@@ -443,7 +685,13 @@ export class NdrPollingService {
       };
     }
 
-    const jobPromise = this.syncNdrEvents({ status, resume, startPage, maxPages })
+    const jobPromise = this.syncNdrEvents({
+      status,
+      resume,
+      startPage,
+      maxPages,
+      _internalFromBackground: true,
+    })
       .catch((err) => {
         this.log.error(
           { stateKey, code: err.code, message: err.message },
@@ -472,7 +720,23 @@ export class NdrPollingService {
     const stateKey = `ndr:${status}`;
     const state = await this.pollStateModel.findOne({ key: stateKey }).lean();
     const progress = formatProgress(state);
-    progress.running = this.activeJobs.has(stateKey);
+    const isActuallyRunning = this.activeJobs.has(stateKey);
+    progress.running = isActuallyRunning;
+
+    // If the server restarted or slept mid-sync, PollState may still say 'running' with no active job.
+    // Surface it cleanly as failed/interrupted so the operator can resume from lastSuccessfulPage + 1.
+    if (!isActuallyRunning && progress.status === 'running') {
+      progress.status = 'failed';
+      progress.staleInterrupted = true;
+      progress.lastError = {
+        code: 'SYNC_INTERRUPTED',
+        message: 'Previous sync was interrupted (server restart or sleep). Click Resume Sync to continue.',
+        at: new Date(),
+      };
+    } else {
+      progress.staleInterrupted = false;
+    }
+
     return progress;
   }
 

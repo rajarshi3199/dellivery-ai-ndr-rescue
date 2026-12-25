@@ -9,12 +9,13 @@ export async function getSystemHealth() {
 }
 
 export async function triggerTmsSync(payload = { status: 'open', resume: true, background: true }) {
-  const res = await apiClient.post('/tms/sync', payload);
+  // Generous timeout handles Render free-tier cold starts; sync itself runs in the background (202).
+  const res = await apiClient.post('/tms/sync', payload, { timeout: 45000 });
   return res.data;
 }
 
 export async function getTmsSyncStatus(status = 'open') {
-  const res = await apiClient.get('/tms/sync/status', { params: { status } });
+  const res = await apiClient.get('/tms/sync/status', { params: { status }, timeout: 45000 });
   return res.data;
 }
 

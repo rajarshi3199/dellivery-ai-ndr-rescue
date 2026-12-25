@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -41,6 +41,8 @@ export default function OverviewPage() {
   const [error, setError] = useState('');
   const [lastRefreshed, setLastRefreshed] = useState(null);
   const [showFormulas, setShowFormulas] = useState(false);
+  const syncStartingRef = useRef(false);
+  const pollErrorsRef = useRef(0);
 
   const loadAll = useCallback(async () => {
     try {
@@ -75,11 +77,12 @@ export default function OverviewPage() {
     loadAll();
   }, [loadAll]);
 
-  // Fast 2s progress polling while background sync is running
+  // Fast 2s progress polling while background sync is running (tolerates transient Render cold starts)
   usePolling(
     useCallback(async () => {
       try {
         const res = await getTmsSyncStatus('open');
+        pollErrorsRef.current = 0;
         const prog = res?.progress || null;
         setSyncProgress(prog);
         if (!prog?.running) {
@@ -88,11 +91,22 @@ export default function OverviewPage() {
             setSyncNotice(
               `TMS sync completed: fetched ${prog.fetched}, inserted ${prog.inserted}, updated ${prog.updated}, skipped ${prog.skipped}, failed ${prog.failed}, remaining ${prog.remaining ?? 0}.`
             );
+          } else if (prog?.status === 'failed') {
+            setSyncNotice('');
+            setError(
+              prog?.lastError?.message ||
+                `TMS sync failed at page ${prog?.currentPage || 1}. Click Resume Sync to continue.`
+            );
           }
           await loadAll();
         }
       } catch {
-        // transient polling errors ignored until next tick
+        pollErrorsRef.current += 1;
+        if (pollErrorsRef.current >= 2) {
+          setSyncNotice(
+            'Sync is still running in the background — server may be waking up or rate-limiting. Retrying status check...'
+          );
+        }
       }
     }, [loadAll]),
     2000,
@@ -102,6 +116,9 @@ export default function OverviewPage() {
   usePolling(loadAll, 20000, !syncing);
 
   const handleSync = async () => {
+    if (syncing || syncStartingRef.current) return;
+    syncStartingRef.current = true;
+    pollErrorsRef.current = 0;
     setSyncNotice('');
     setError('');
     try {
@@ -110,13 +127,18 @@ export default function OverviewPage() {
       setSyncing(true);
       setSyncNotice(
         res.alreadyRunning
-          ? 'A background TMS sync is already running. Tracking live progress below...'
-          : 'Background TMS sync started. Progress updates automatically every 2 seconds.'
+          ? 'A background TMS sync is already running. You can safely navigate to other tabs while progress continues.'
+          : 'Background TMS sync started. You can safely navigate to other tabs — progress continues automatically.'
       );
     } catch (err) {
       setError(extractApiError(err));
+    } finally {
+      syncStartingRef.current = false;
     }
   };
+
+  const syncStatus = syncing ? 'running' : syncProgress?.status || 'idle';
+  const canResume = syncStatus === 'failed' && (syncProgress?.lastSuccessfulPage || 0) >= 1;
 
   const kpis = metrics
     ? [
@@ -189,10 +211,24 @@ export default function OverviewPage() {
             type="button"
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-teal-700 disabled:opacity-50"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              syncStatus === 'failed'
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : syncStatus === 'completed'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-teal-600 hover:bg-teal-700'
+            }`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Syncing NDRs...' : 'Sync Open NDRs'}
+            {syncing
+              ? 'RUNNING · Syncing NDRs...'
+              : syncStatus === 'failed'
+                ? canResume
+                  ? 'FAILED · Resume Sync'
+                  : 'FAILED · Retry Sync'
+                : syncStatus === 'completed'
+                  ? 'COMPLETED · Re-sync Open NDRs'
+                  : 'Sync Open NDRs'}
           </button>
         </div>
       </div>
@@ -241,9 +277,14 @@ export default function OverviewPage() {
             <div><span className="text-slate-400">Failed</span><p className="font-semibold tabular-nums text-rose-600">{syncProgress.failed ?? 0}</p></div>
             <div><span className="text-slate-400">Remaining</span><p className="font-semibold tabular-nums text-slate-900">{syncProgress.remaining ?? '—'}</p></div>
           </div>
+          {syncProgress.running && (
+            <p className="mt-2 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-[11px] font-medium text-teal-800">
+              Sync continues in the background — you can navigate to other tabs and return anytime. TMS API requests stay strictly within 30 req/min.
+            </p>
+          )}
           {syncProgress.lastError?.message && (
             <p className="mt-2 text-xs text-rose-600">
-              Last error: {syncProgress.lastError.message} — Click &quot;Sync Open NDRs&quot; to resume from page {(syncProgress.lastSuccessfulPage || 0) + 1}.
+              Last error: {syncProgress.lastError.message} — Click &quot;{canResume ? 'FAILED · Resume Sync' : 'FAILED · Retry Sync'}&quot; to continue from page {(syncProgress.lastSuccessfulPage || 0) + 1}.
             </p>
           )}
         </div>
