@@ -16,13 +16,16 @@ An AI-powered Non-Delivery Report (NDR) resolution platform for **Dellivery**. A
 
 ## Architecture & Technology Stack
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system diagrams, end-to-end sequence flow, MongoDB data model, security model, and design trade-offs.
+
 ```text
 Dellivery AI NDR Rescue Platform/
-├── Frontend/      # React 19 + Vite + Tailwind CSS v4 + React Router + Axios + Lucide
-├── Backend/       # Node.js + Express 5 + MongoDB/Mongoose + Zod + Pino + Helmet
-├── Docs/          # Discovery, TMS, timeline, ops console, compliance & deployment docs
-├── Evaluation/    # 300-case gold dataset, resumable harness & read-only G1 results
-├── render.yaml    # Render backend service blueprint
+├── Frontend/        # React 19 + Vite + Tailwind CSS v4 + React Router + Axios + Lucide
+├── Backend/         # Node.js + Express 5 + MongoDB/Mongoose + Zod + Pino + Helmet
+├── Docs/            # Discovery, TMS, timeline, ops console, compliance & deployment docs
+├── Evaluation/      # 300-case gold dataset, resumable harness & read-only G1 results
+├── render.yaml      # Render backend service blueprint
+├── ARCHITECTURE.md  # System architecture, Mermaid diagrams, data model & trade-offs
 └── README.md
 ```
 
@@ -130,8 +133,63 @@ npm --prefix Frontend run build    # Production Vite build
 
 ---
 
+## Test Logins & Evaluator Access (API-Key Auth)
+
+This platform uses **API-key authentication** rather than username/password logins (no credentials are hardcoded in this repository or in any `VITE_*` frontend variable).
+
+| Access Tier | Env Var (Render / `Backend/.env`) | Role Assigned Server-Side | Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Read-Only Evaluator** | `EVALUATOR_API_KEY` | Always `viewer` (`isEvaluator: true`, `readOnly: true`) | Browse all 7 dashboard tabs with masked PII. All write endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) return HTTP `403`. Ignores any client-supplied role header, query param, or body field. Displays a **Read-Only Evaluator Mode** banner in the UI. |
+| **Operator / Admin** | `OPERATOR_API_KEY` | `operator` / `admin` / `viewer` | Full console access: sync open NDRs, start/reply/take over/resume conversations, trigger mock voice calls, manage brand configs, and reconcile ambiguous TMS actions. |
+
+**How to sign in on the live app:**
+1. Open [https://dellivery-ai-ndr-rescue.vercel.app](https://dellivery-ai-ndr-rescue.vercel.app) in an incognito browser.
+2. When prompted by the authentication modal, paste the **`EVALUATOR_API_KEY`** provided privately in the submission notes (never committed to Git).
+3. Verify the **Read-Only Evaluator Mode** banner appears and write actions are blocked.
+
+> **Evaluation Harness Endpoints (`/api/eval/*`):** `POST /api/eval/conversations` and `POST /api/eval/conversations/:id/messages` stay disabled (`404`) on production Render (`ENABLE_EVAL_ENDPOINTS=false`). To run automated evaluator scripts against the API, deploy/run an isolated instance with `ENABLE_EVAL_ENDPOINTS=true` and pass a dedicated sandbox `tms_api_key` per session (expired/missing keys fail closed with `409 EVAL_KEY_EXPIRED` — never falling back to `TMS_API_KEY`).
+
+---
+
+## Feature Implementation Status
+
+| Feature | Status | Notes |
+| :--- | :--- | :--- |
+| **NDR Polling, Pagination & Resumable Sync** | Implemented & Tested | `GET /v1/ndr?per_page=50`, `<= 30 RPM`, batched `bulkWrite`, `PollState` checkpointing (~96s for 2,001 records). |
+| **Idempotent TMS Write-Back & Reconciliation** | Implemented & Tested | Deterministic `Idempotency-Key`, atomic lock, `ambiguous` fail-closed state, operator-only `POST /api/tms/actions/:id/reconcile`. |
+| **Pincode Serviceability Validation** | Implemented & Tested | Live `GET /v1/pincodes/{pincode}` check before address updates; rejects unserviceable pincodes. |
+| **Multilingual AI Agent (`en`, `hi`, `hinglish`, `ta`)** | Implemented & Tested | Native Devanagari & Tamil scripts, PII redaction, deterministic `STOP`, no-promise guardrails. |
+| **Append-Only Shipment Timeline (UTC → IST)** | Implemented & Tested | 26 canonical event types, `$setOnInsert` dedupe, masked `rawPayload` & `tmsTimeline` on reads. |
+| **7-Tab Operations Console & Brand Config** | Implemented & Tested | Live MongoDB aggregations, avg/median resolution, brand runtime integration, duplicate `409` protection. |
+| **Automated Single-Reminder & Escalation Worker** | Implemented & Tested | Atomic 1-reminder cap, per-brand delay overrides, STOP/takeover/resolved suppression. |
+| **Read-Only Evaluator Access (`EVALUATOR_API_KEY`)** | Implemented & Tested | Server-enforced `viewer` role, HTTP `403` on all writes, PII masking. |
+| **Outbound Voice Calling** | **Mock Only** | `MockVoiceProvider` simulates `answered`/`no_answer`/`busy`/`failed`; zero real Exotel/Twilio calls. |
+| **WhatsApp / SMS Messaging Gateway** | **Not Connected** | Conversations run through REST APIs and the web Operations Console rather than a live BSP. |
+| **Inbound TMS Webhook Receiver** | **Not Implemented** | Polling is used as primary ingestion because kickoff notes confirmed webhooks can drop events. |
+| **Automated Username/Password SSO** | **Not Implemented** | Intentionally omitted in favor of lightweight API-key auth (`OPERATOR_API_KEY` / `EVALUATOR_API_KEY`). |
+
+---
+
+## AI Usage Log
+
+### Runtime AI (Production & Evaluation)
+- **Model & Provider:** Google Gemini (`gemini-3.5-flash-lite`) via REST API (`Backend/src/integrations/llm/`).
+- **Usage Scope:** Multilingual NDR conversation generation, structured intent/slot/address extraction, and language handling — wrapped by deterministic code for `STOP` opt-out, pincode validation, IST delivery windows, no-promise filtering, and TMS write confirmation.
+- **Safety Controls:** Phone numbers, emails, and known customer names are redacted before Gemini calls; strict JSON schema validation is enforced; API keys are never sent to the LLM.
+- **Recorded Benchmark Usage (`Evaluation/Results/eval-summary.json`, `2026-12-23T09:38:27.786Z`):**
+  - `505` LLM calls across `300` sample conversations (`680,139` prompt tokens, `92,970` output tokens, **`773,109`** total tokens).
+  - Estimated cost: **`$0.105202`** (`$0.000575` / rescued shipment across `183` rescues) using configurable placeholder rates (`$0.10`/1M input, `$0.40`/1M output). Free Tier usage under quota is billed at `$0.00`.
+
+### AI-Assisted Software Development
+- **Tooling:** Built with AI pair-programming assistance (**Google Antigravity** coding agent) under human engineering direction, review, and manual verification.
+- **AI-Assisted Tasks:** Project scaffolding, TMS client/retry/rate-limiter/idempotency implementation, React/Tailwind Operations Console UI, automated backend test suites (`77` tests), `G1` evaluation harness, security/PII redaction audits, and documentation drafting.
+- **Verification Practice:** All runtime endpoints, database behaviors, security boundaries, and live production syncs were verified through automated tests (`77/77` passing), production Vite builds, and live sandbox/Render checks.
+
+---
+
 ## Documentation Index
 
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture diagrams, data model, security model & design trade-offs
 - [Docs/discovery.md](Docs/discovery.md) — Problem statement, metrics, scope, risks & TMS constraints
 - [Docs/tms-integration.md](Docs/tms-integration.md) — Confirmed endpoints, retries, rate limits & idempotency
 - [Docs/timeline-and-writeback.md](Docs/timeline-and-writeback.md) — Event schema, write-back & reminder worker
